@@ -4,7 +4,7 @@
 //
 // It follows Microsoft's "Developing OpenType Fonts for Arabic Script" and
 // "... for Syriac Script" pages and Unicode Standard chapter 9 (joining
-// types and rules R1 to R7). Each letter takes the contextual form its
+// types and the joining rules). Each letter takes the contextual form its
 // neighbours call for (isol, init, medi, fina, and the Syriac fin2, fin3 and
 // med2); the form features are applied to those letters only, in the stages
 // the Arabic page lists:
