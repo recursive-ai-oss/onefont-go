@@ -16,8 +16,13 @@ type ShapeFont interface {
 	shapeFont() (*Face, *Instance)
 }
 
-func (f *Face) shapeFont() (*Face, *Instance)     { return f, nil }
-func (i *Instance) shapeFont() (*Face, *Instance) { return i.face, i }
+func (f *Face) shapeFont() (*Face, *Instance) { return f, nil }
+func (i *Instance) shapeFont() (*Face, *Instance) {
+	if i == nil {
+		return nil, nil
+	}
+	return i.face, i
+}
 
 // ErrShape reports a shaping request that cannot be carried out: a missing
 // font, or a text too long to index. Fonts never make Shape fail: a font

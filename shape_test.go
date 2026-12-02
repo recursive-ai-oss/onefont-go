@@ -1,0 +1,319 @@
+package onefont
+
+import (
+	"encoding/binary"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"recursiveai.org/go/onefont/internal/fonttest"
+)
+
+func be16(vals ...int) []byte {
+	var b []byte
+	for _, v := range vals {
+		b = binary.BigEndian.AppendUint16(b, uint16(v))
+	}
+	return b
+}
+
+func join(parts ...[]byte) []byte {
+	var b []byte
+	for _, p := range parts {
+		b = append(b, p...)
+	}
+	return b
+}
+
+// layoutBlob builds a GSUB or GPOS table with one DFLT script, one feature
+// and one lookup of the given type whose only subtable is sub.
+func layoutBlob(feature string, lookupType int, sub []byte) []byte {
+	langSys := be16(0, 0xFFFF, 1, 0)
+	script := join(be16(4, 0), langSys)
+	scriptList := join(be16(1), []byte("DFLT"), be16(8), script)
+	feat := be16(0, 1, 0)
+	featureList := join(be16(1), []byte(feature), be16(8), feat)
+	lookup := join(be16(lookupType, 0, 1, 8), sub)
+	lookupList := join(be16(1, 4), lookup)
+	hdr := 10
+	return join(be16(1, 0, hdr, hdr+len(scriptList), hdr+len(scriptList)+len(featureList)),
+		scriptList, featureList, lookupList)
+}
+
+// withTables returns font with the extra tables added to its directory.
+func withTables(t testing.TB, font []byte, extra ...fonttest.Table) []byte {
+	f, err := Parse(font)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ts []fonttest.Table
+	for _, tag := range f.Tags() {
+		ts = append(ts, fonttest.Table{Tag: tag.String(), Data: f.Table(tag)})
+	}
+	return fonttest.Assemble(0x00010000, append(ts, extra...))
+}
+
+// ligatureFont maps the sequence A B to glyph 6 with liga and kerns A before
+// B by -50 with kern.
+func ligatureFont(t testing.TB) *Face {
+	coverage := be16(1, 1, 1)
+	lig := be16(6, 2, 2)
+	ligSet := join(be16(1, 4), lig)
+	liga := join(be16(1, 8, 1, 8+len(coverage)), coverage, ligSet)
+	pairSet := be16(1, 2, 0xFFCE)
+	kern := join(be16(1, 12, 0x0004, 0, 1, 12+len(coverage)), coverage, pairSet)
+	data := withTables(t, fonttest.TrueType(),
+		fonttest.Table{Tag: "GSUB", Data: layoutBlob("liga", 4, liga)},
+		fonttest.Table{Tag: "GPOS", Data: layoutBlob("kern", 2, kern)})
+	f, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func shapeString(t *testing.T, f ShapeFont, text string, opts ...ShapeOption) *Run {
+	t.Helper()
+	r, err := Shape(text, f, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestShapeMapsAndClusters(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	r := shapeString(t, f, "A😀é")
+	if want := []GlyphID{1, 3, 0}; !reflect.DeepEqual(r.Glyphs, want) {
+		t.Errorf("glyphs %v, want %v", r.Glyphs, want)
+	}
+	// The emoji is four bytes; clusters are byte offsets.
+	if want := []int{0, 1, 5}; !reflect.DeepEqual(r.Clusters, want) {
+		t.Errorf("clusters %v, want %v", r.Clusters, want)
+	}
+	for i, g := range r.Glyphs {
+		if int(r.AdvanceX[i]) != f.Advance(g) {
+			t.Errorf("advance %d = %d, want %d", i, r.AdvanceX[i], f.Advance(g))
+		}
+	}
+	if r.Direction != DirectionLTR || r.Script != "Latn" {
+		t.Errorf("direction %v script %q", r.Direction, r.Script)
+	}
+}
+
+func TestShapeEmptyAndErrors(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	if r := shapeString(t, f, ""); r.Len() != 0 {
+		t.Errorf("empty text gave %d glyphs", r.Len())
+	}
+	if _, err := Shape("A", nil); !errors.Is(err, ErrShape) {
+		t.Errorf("nil font: %v", err)
+	}
+	var nf *Face
+	if _, err := Shape("A", nf); !errors.Is(err, ErrShape) {
+		t.Errorf("nil face: %v", err)
+	}
+	var ni *Instance
+	if _, err := Shape("A", ni); !errors.Is(err, ErrShape) {
+		t.Errorf("nil instance: %v", err)
+	}
+	// Invalid UTF-8 shapes as U+FFFD, one per bad byte.
+	r := shapeString(t, f, "A\xff\xfeB")
+	if want := []int{0, 1, 2, 3}; !reflect.DeepEqual(r.Clusters, want) {
+		t.Errorf("clusters %v, want %v", r.Clusters, want)
+	}
+}
+
+func TestShapeLigatureKernAndClusters(t *testing.T) {
+	f := ligatureFont(t)
+	// A B becomes the ligature glyph 6 with A's cluster; the A after it is
+	// untouched.
+	r := shapeString(t, f, "ABA")
+	if want := []GlyphID{6, 1}; !reflect.DeepEqual(r.Glyphs, want) {
+		t.Fatalf("glyphs %v, want %v", r.Glyphs, want)
+	}
+	if want := []int{0, 2}; !reflect.DeepEqual(r.Clusters, want) {
+		t.Errorf("clusters %v, want %v", r.Clusters, want)
+	}
+	// With liga off the kern pair applies: A's advance shrinks by 50.
+	off, _ := ParseFeature("-liga")
+	r = shapeString(t, f, "AB", WithFeatures(off))
+	if want := []GlyphID{1, 2}; !reflect.DeepEqual(r.Glyphs, want) {
+		t.Fatalf("glyphs %v, want %v", r.Glyphs, want)
+	}
+	if got, want := int(r.AdvanceX[0]), f.Advance(1)-50; got != want {
+		t.Errorf("kerned advance %d, want %d", got, want)
+	}
+	kernOff, _ := ParseFeature("kern=0")
+	r = shapeString(t, f, "AB", WithFeatures(off, kernOff))
+	if got, want := int(r.AdvanceX[0]), f.Advance(1); got != want {
+		t.Errorf("unkerned advance %d, want %d", got, want)
+	}
+}
+
+func TestShapeRTLIsVisualOrder(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	r := shapeString(t, f, "A😀B", WithDirection(DirectionRTL))
+	if want := []GlyphID{2, 3, 1}; !reflect.DeepEqual(r.Glyphs, want) {
+		t.Errorf("glyphs %v, want %v", r.Glyphs, want)
+	}
+	if want := []int{5, 1, 0}; !reflect.DeepEqual(r.Clusters, want) {
+		t.Errorf("clusters %v, want %v", r.Clusters, want)
+	}
+	if r.Direction != DirectionRTL {
+		t.Error("direction not RTL")
+	}
+	// Auto direction reads the first strong character.
+	r = shapeString(t, f, "\u05d0A")
+	if r.Direction != DirectionRTL || r.Script != "Hebr" {
+		t.Errorf("auto: %v %q", r.Direction, r.Script)
+	}
+}
+
+func TestShapeZWJAndMarksJoinCluster(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	r := shapeString(t, f, "A\u200dB\u0301C")
+	// A, ZWJ (hidden), B, acute (unmapped here), C (unmapped).
+	if want := []int{0, 0, 4, 4, 7}; !reflect.DeepEqual(r.Clusters, want) {
+		t.Errorf("clusters %v, want %v", r.Clusters, want)
+	}
+	// A zero width joiner has no advance.
+	if r.AdvanceX[1] != 0 {
+		t.Errorf("ZWJ advance %d", r.AdvanceX[1])
+	}
+}
+
+func TestShaperReuse(t *testing.T) {
+	f := ligatureFont(t)
+	s := NewShaper()
+	var reused, fresh Run
+	texts := []string{"ABC", "CBA", "ABABAB", "", "A", "ABC"}
+	for _, text := range texts {
+		if err := s.Shape(&reused, text, f); err != nil {
+			t.Fatal(err)
+		}
+		if err := NewShaper().Shape(&fresh, text, f); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(reused.Glyphs, fresh.Glyphs) || !reflect.DeepEqual(reused.Clusters, fresh.Clusters) ||
+			!reflect.DeepEqual(reused.AdvanceX, fresh.AdvanceX) || !reflect.DeepEqual(reused.OffsetX, fresh.OffsetX) {
+			t.Errorf("%q: reused buffer differs from a fresh one", text)
+		}
+	}
+}
+
+func TestShapeWarmDoesNotAllocate(t *testing.T) {
+	f := ligatureFont(t)
+	s := NewShaper()
+	var run Run
+	text := strings.Repeat("ABCDEF AB", 20)
+	liga, _ := ParseFeature("liga")
+	s.Shape(&run, text, f, WithLanguage("en"), WithFeatures(liga))
+	n := testing.AllocsPerRun(50, func() {
+		s.Shape(&run, text, f, WithLanguage("en"), WithFeatures(liga))
+	})
+	if n != 0 {
+		t.Errorf("a warm Shape allocated %v times", n)
+	}
+}
+
+func TestPlanCacheKeys(t *testing.T) {
+	f := ligatureFont(t)
+	s := NewShaper()
+	var run Run
+	off, _ := ParseFeature("-liga")
+	// Alternating feature sets must not leak one plan into the other.
+	for range 3 {
+		s.Shape(&run, "AB", f)
+		if len(run.Glyphs) != 1 {
+			t.Fatalf("liga on: %v", run.Glyphs)
+		}
+		s.Shape(&run, "AB", f, WithFeatures(off))
+		if len(run.Glyphs) != 2 {
+			t.Fatalf("liga off: %v", run.Glyphs)
+		}
+	}
+	// More distinct plans than the cache holds still shape correctly.
+	for i := range 3 * planCacheSize {
+		lang := string(rune('a'+i%26)) + string(rune('a'+i/26))
+		s.Shape(&run, "AB", f, WithLanguage(lang))
+		if len(run.Glyphs) != 1 {
+			t.Fatalf("language %q: %v", lang, run.Glyphs)
+		}
+	}
+}
+
+func TestShapeScriptOption(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	for code, want := range map[string]string{"Hebr": "Hebr", "hebr": "Hebr", "HEBR": "Hebr", "Xxxx": "Latn", "": "Latn"} {
+		r := shapeString(t, f, "AB", WithScript(code))
+		if r.Script != want {
+			t.Errorf("WithScript(%q): script %q, want %q", code, r.Script, want)
+		}
+	}
+	if r := shapeString(t, f, "123 !"); r.Script != "Zyyy" {
+		t.Errorf("common text: script %q", r.Script)
+	}
+}
+
+func TestParseFeature(t *testing.T) {
+	for in, want := range map[string]Feature{
+		"liga": {MakeTag("liga"), 1}, "-kern": {MakeTag("kern"), 0}, "salt=2": {MakeTag("salt"), 2},
+	} {
+		if got, err := ParseFeature(in); err != nil || got != want {
+			t.Errorf("ParseFeature(%q) = %v, %v", in, got, err)
+		}
+	}
+	if _, err := ParseFeature("liga[1:3]"); err == nil {
+		t.Error("range accepted")
+	}
+}
+
+func TestRunAll(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	r := shapeString(t, f, "ABC")
+	n := 0
+	for i, g := range r.All() {
+		if g.Glyph != r.Glyphs[i] || g.Cluster != r.Clusters[i] {
+			t.Errorf("glyph %d differs", i)
+		}
+		n++
+	}
+	if n != 3 || r.Width() != int(r.AdvanceX[0]+r.AdvanceX[1]+r.AdvanceX[2]) {
+		t.Errorf("n=%d width=%d", n, r.Width())
+	}
+}
+
+func TestShapeRuns(t *testing.T) {
+	a, _ := Parse(fonttest.TrueType())
+	// The chain's second font is a plain mapper that covers Z only, so its run
+	// cannot be shaped.
+	chain := NewFallbackChain(a, zMapper{})
+	type seen struct {
+		font     int
+		shaped   bool
+		clusters []int
+	}
+	var got []seen
+	for fr, run := range chain.ShapeRuns(NewShaper(), "AZB") {
+		s := seen{font: fr.Font, shaped: run != nil}
+		if run != nil {
+			s.clusters = append(s.clusters, run.Clusters...)
+		}
+		got = append(got, s)
+	}
+	want := []seen{{0, true, []int{0}}, {1, false, nil}, {0, true, []int{2}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("runs %v, want %v", got, want)
+	}
+}
+
+type zMapper struct{}
+
+func (zMapper) GlyphIndex(r rune) GlyphID {
+	if r == 'Z' {
+		return 1
+	}
+	return 0
+}
