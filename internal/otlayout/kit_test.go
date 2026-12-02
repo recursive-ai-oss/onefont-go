@@ -87,8 +87,14 @@ func glyphString(g []outGlyph) string {
 	return sb.String()
 }
 
+// InstanceProvider turns a case's variations into what the test shaper needs
+// of a variable face: normalised coordinates, advances and contour points at
+// that design. The external test file kit_var_test.go sets it from the root
+// package, which the engine's own package cannot import.
+var InstanceProvider func(data []byte, face int, vars map[string]float64) (coords []int16, advance func(gid uint32) int32, points ContourPointFunc, err error)
+
 // TestKitShape runs the kit's shape cases for the default shaper's scripts
-// (latin, cjk, hebrew and the variable fonts at their default instance)
+// (latin, cjk, hebrew and the variable fonts at their instances)
 // through the engine and compares whole glyph runs with HarfBuzz's. It needs
 // ONEFONT_KIT (a kit checkout) and ONEFONT_UCD (a directory with
 // UnicodeData.txt and CompositionExclusions.txt, for the test shaper's
@@ -114,7 +120,7 @@ func TestKitShape(t *testing.T) {
 			if err := json.Unmarshal(data, &c); err != nil {
 				t.Fatal(err)
 			}
-			if len(c.Operation.Args.Variations) > 0 {
+			if len(c.Operation.Args.Variations) > 0 && InstanceProvider == nil {
 				continue
 			}
 			tt := total[group]
@@ -125,6 +131,12 @@ func TestKitShape(t *testing.T) {
 				t.Fatal(err)
 			}
 			f := kitFont(t, c.Operation.Fonts[0].Path, c.Operation.Fonts[0].Face)
+			if len(c.Operation.Args.Variations) > 0 {
+				var err error
+				if f.coords, f.advFn, f.points, err = InstanceProvider(f.data, c.Operation.Fonts[0].Face, c.Operation.Args.Variations); err != nil {
+					t.Fatalf("%s: %v", c.ID, err)
+				}
+			}
 			var feats []Feature
 			for _, s := range c.Operation.Args.Features {
 				ft, err := ParseFeature(s)

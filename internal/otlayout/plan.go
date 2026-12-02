@@ -48,6 +48,11 @@ type featureReq struct {
 	skipped  bool
 }
 
+// ContourPointFunc returns the position, in font units at the design being
+// shaped, of contour point n of glyph gid. ok is false when the glyph has no
+// such point. GPOS anchors of format 2 name glyph points this way.
+type ContourPointFunc func(gid uint32, n int) (x, y int32, ok bool)
+
 // PlanBuilder collects the features a shaper wants, in order, with pauses
 // between stages, and compiles them into a Plan for one font, script and
 // language.
@@ -58,7 +63,47 @@ type PlanBuilder struct {
 	langs      []Tag
 	feats      []featureReq
 	pauses     [2][]func(*Buffer)
+	coords     []int16
+	points     ContourPointFunc
+	zeroMarks  ZeroMarks
 }
+
+// SetCoords sets the design position the plan is built for: one normalised
+// F2DOT14 coordinate per font axis, in fvar order (a variable face's
+// Instance.Coords). It selects the FeatureVariations record that applies and
+// scales the variation deltas of GPOS device tables. Nil is the default
+// design. The slice is copied.
+func (pb *PlanBuilder) SetCoords(coords []int16) { pb.coords = append([]int16(nil), coords...) }
+
+// SetContourPoints sets the lookup GPOS anchors of format 2 use to find a
+// glyph's contour point. Without it such anchors use their own x and y,
+// the design position of the anchor, which is the unhinted result: the
+// contour point exists so a hinted outline can move the anchor with its
+// grid-fitted point (OpenType, GPOS "Anchor table, format 2"). HarfBuzz,
+// which the kit follows, also uses the design coordinates; set this only
+// when the glyph points of the exact outline being drawn should win.
+func (pb *PlanBuilder) SetContourPoints(fn ContourPointFunc) { pb.points = fn }
+
+// ZeroMarks says when a plan zeroes the advance of glyphs GDEF classes as
+// marks (or the shaper marked with PropMark).
+type ZeroMarks uint8
+
+const (
+	// ZeroMarksNone leaves mark advances alone (the shaper may zero them later).
+	ZeroMarksNone ZeroMarks = iota
+	// ZeroMarksEarly zeroes them before the GPOS lookups run.
+	ZeroMarksEarly
+	// ZeroMarksLate zeroes them after the lookups and before attachments are
+	// resolved. A mark attached to a base then moves back over the advances of
+	// the glyphs between them without counting the advance of any mark in
+	// between, which is how several marks on one base all land on it.
+	ZeroMarksLate
+)
+
+// SetZeroMarkAdvances sets when ApplyGPOS zeroes mark advances. The default,
+// ZeroMarksNone, leaves it to the caller, who then calls Buffer.ZeroMarkAdvances
+// after ApplyGPOS: too late for the attachment of a second mark on one base.
+func (pb *PlanBuilder) SetZeroMarkAdvances(z ZeroMarks) { pb.zeroMarks = z }
 
 // NewPlanBuilder starts a plan. gsub, gpos and gdef may be nil. scripts and
 // langs are candidate tags in preference order (see ScriptTags, LanguageTags).
@@ -136,7 +181,7 @@ func (pb *PlanBuilder) Build(user []Feature) *Plan {
 		}
 		pb.AddFeature(f.Tag, 0, f.Value)
 	}
-	p := &Plan{gdef: pb.gdef, globalMask: GlobalBit}
+	p := &Plan{gdef: pb.gdef, globalMask: GlobalBit, coords: pb.coords, points: pb.points, zeroMarks: pb.zeroMarks}
 	next := uint8(1)
 	for i := range pb.feats {
 		f := &pb.feats[i]
@@ -173,6 +218,7 @@ func (pb *PlanBuilder) Build(user []Feature) *Plan {
 
 func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 	tp := &tablePlan{table: t, stages: make([]planStage, len(pb.pauses[kind])+1)}
+	subst := t.featureSubstitution(pb.coords)
 	script, _, ok := t.SelectScript(pb.scripts)
 	if !ok {
 		return tp
@@ -182,7 +228,7 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 		return tp
 	}
 	add := func(stage, fi int, mask uint32, auto [2]bool) {
-		feat := t.feature(fi)
+		feat := t.substituteFeature(subst, fi)
 		n := u16(feat, 2)
 		for i := range n {
 			li := u16(feat, 4+2*i)
@@ -250,6 +296,9 @@ type Plan struct {
 	feats      []featureReq
 	globalMask uint32
 	tables     [2]*tablePlan
+	coords     []int16
+	points     ContourPointFunc
+	zeroMarks  ZeroMarks
 }
 
 // GlobalMask is the mask every glyph starts with: the global bit and the
