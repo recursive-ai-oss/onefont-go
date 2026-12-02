@@ -197,15 +197,6 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			break
 		}
 	}
-	if moved {
-		// Clusters stay in order: if the sort broke it, the syllable is one cluster.
-		for j := start + 1; j < end; j++ {
-			if b.Cluster[j] < b.Cluster[j-1] {
-				b.MergeClusters(start, end)
-				break
-			}
-		}
-	}
 	if moved && base < end {
 		// What follows the base was reordered: it shares the base's cluster.
 		b.MergeClusters(base, end)
@@ -459,11 +450,17 @@ func (s *Shaper) finalSyllable(b *otlayout.Buffer, start, end int) {
 				}
 				b.MergeClusters(newPos, i+1)
 				moveGlyph(b, i, newPos)
-				if newPos <= base && base < i {
-					base++
-				}
 				break
 			}
+		}
+	}
+
+	// Clusters stay in order: if the moves above left them out of order, the
+	// syllable is one cluster.
+	for j := start + 1; j < end; j++ {
+		if b.Cluster[j] < b.Cluster[j-1] {
+			b.MergeClusters(start, end)
+			break
 		}
 	}
 
