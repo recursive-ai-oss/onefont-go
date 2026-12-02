@@ -59,3 +59,17 @@ func (s *scratch) glyphText(b *otlayout.Buffer) []rune {
 // syllableNumber is the number a shaper gives the k-th syllable: 1 to 255,
 // wrapping, so two neighbours never share one.
 func syllableNumber(k int) uint8 { return uint8(k%255 + 1) }
+
+// addFeatures adds each feature the face has for the run's script and
+// language, in order, with the given flags and value 1. A plan has 31 mask
+// bits and every feature takes one, so the lists of a script's features are
+// cut down to the ones the face carries rather than reserving bits for
+// features that could never run.
+func addFeatures(pb *otlayout.PlanBuilder, c *shaping.Context, flags otlayout.FeatureFlags, tags ...string) {
+	for _, t := range tags {
+		tag := otlayout.TagOf(t)
+		if otlayout.HasFeature(c.GSUB, tag, c.ScriptTags, c.LangTags) || otlayout.HasFeature(c.GPOS, tag, c.ScriptTags, c.LangTags) {
+			pb.AddFeature(tag, flags, 1)
+		}
+	}
+}

@@ -206,6 +206,8 @@ func TestMyanmarSyllables(t *testing.T) {
 		{"stacked", []rune{0x1000, 0x1039, 0x1000}, sylls(Syllable{0, 3, KindConsonant})},
 		{"zwnj stands apart", []rune{0x1000, 0x200C, 0x1031}, sylls(Syllable{0, 1, KindConsonant}, Syllable{1, 2, KindNonCluster}, Syllable{2, 3, KindBroken})},
 		{"zwj joins the cluster", []rune{0x1000, 0x200D, 0x1031}, sylls(Syllable{0, 2, KindConsonant}, Syllable{2, 3, KindBroken})},
+		// A halant before WA, the independent vowel U+1025 or U+104E ends the cluster; before other consonants it stacks.
+		{"halant before wa", []rune{0x1000, 0x1039, 0x101D}, sylls(Syllable{0, 2, KindConsonant}, Syllable{2, 3, KindConsonant})},
 		{"lone marks", []rune{0x103A}, sylls(Syllable{0, 1, KindBroken})},
 		{"lone virama", []rune{0x1039}, sylls(Syllable{0, 1, KindBroken})},
 		{"digits are single", []rune{0x1040, 0x1041, 0x1042}, sylls(Syllable{0, 1, KindNonCluster}, Syllable{1, 2, KindConsonant}, Syllable{2, 3, KindConsonant})},

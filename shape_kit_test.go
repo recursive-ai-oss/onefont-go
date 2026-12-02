@@ -80,7 +80,7 @@ func TestKitShape(t *testing.T) {
 	}
 	// Groups whose shaper is written must match; the others are only reported.
 	gate := map[string]bool{"latin": true, "cjk": true, "hebrew": true, "arabic": true, "mixed": true, "variable": true, "variable-cff2": true,
-		"balinese": true, "javanese": true, "khmer": true, "myanmar": true, "thai": true, "lao": true, "tibetan": true}
+		"balinese": true, "javanese": true, "batak": true, "kharoshthi": true, "khmer": true, "myanmar": true, "thai": true, "lao": true, "tibetan": true}
 	groups, _ := filepath.Glob(filepath.Join(root, "suites", "shape", "*"))
 	want := map[string]bool{}
 	if g := os.Getenv("ONEFONT_KIT_GROUPS"); g != "" {

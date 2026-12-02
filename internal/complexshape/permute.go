@@ -7,8 +7,9 @@ import "recursiveai.org/go/onefont/internal/otlayout"
 type permuter struct{ perm otlayout.Glyphs }
 
 // apply puts the glyphs of [s, s+len(res)) in the order res (old indices) and
-// merges the clusters over the span that changed, so clusters stay whole.
-func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) {
+// merges the clusters over the span that changed, so clusters stay whole. It
+// reports whether anything moved.
+func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) bool {
 	lo, hi := -1, -1
 	for k, i := range res {
 		if i != s+k {
@@ -19,7 +20,7 @@ func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) {
 		}
 	}
 	if lo < 0 {
-		return
+		return false
 	}
 	n := len(res)
 	g := &p.perm
@@ -44,4 +45,5 @@ func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) {
 	copy(b.LigID[s:s+n], g.LigID)
 	copy(b.LigComp[s:s+n], g.LigComp)
 	b.MergeClusters(lo, hi)
+	return true
 }

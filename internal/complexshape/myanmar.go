@@ -73,7 +73,7 @@ func (m *Myanmar) reorder(b *otlayout.Buffer, s, e int) {
 		return c
 	}
 	switch cat(s) {
-	case shapeprep.MyanmarConsonant, shapeprep.MyanmarKinziBase, shapeprep.MyanmarIndVowel,
+	case shapeprep.MyanmarConsonant, shapeprep.MyanmarWa, shapeprep.MyanmarKinziBase, shapeprep.MyanmarIndVowel,
 		shapeprep.MyanmarDigit, shapeprep.MyanmarPlaceholder:
 	default:
 		return
@@ -127,6 +127,9 @@ func (m *Myanmar) reorder(b *otlayout.Buffer, s, e int) {
 		}
 	}
 	m.res = res
-	m.permuter.apply(b, s, res)
-	b.MergeClusters(s, e)
+	// A cluster that did not move keeps the clusters of its characters;
+	// one that did is kept whole.
+	if m.permuter.apply(b, s, res) {
+		b.MergeClusters(s, e)
+	}
 }

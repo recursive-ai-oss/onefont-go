@@ -56,25 +56,19 @@ func (u *USE) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 		pb.EnableFeature(tag("ltrm"))
 	}
 	// Default glyph pre-processing group.
-	for _, f := range [...]string{"locl", "ccmp", "nukt", "akhn"} {
-		pb.AddFeature(tag(f), otlayout.FeatureManualZWJ, 1)
-	}
+	addFeatures(pb, c, otlayout.FeatureManualZWJ, "locl", "ccmp", "nukt", "akhn")
 	pb.AddPause(otlayout.GSUB, u.pauseNote)
 	// Reordering group: rphf then pref, each followed by a look at what it made.
 	pb.AddFeature(tag("rphf"), otlayout.FeaturePerGlyph|otlayout.FeatureManualZWJ, 1)
 	pb.AddPause(otlayout.GSUB, u.pauseReph)
-	pb.AddFeature(tag("pref"), otlayout.FeatureManualZWJ, 1)
+	addFeatures(pb, c, otlayout.FeatureManualZWJ, "pref")
 	pb.AddPause(otlayout.GSUB, u.pausePref)
 	// Orthographic unit shaping group.
-	for _, f := range [...]string{"rkrf", "abvf", "blwf", "half", "pstf", "vatu", "cjct"} {
-		pb.AddFeature(tag(f), otlayout.FeatureManualZWJ, 1)
-	}
+	addFeatures(pb, c, otlayout.FeatureManualZWJ, "rkrf", "abvf", "blwf", "half", "pstf", "vatu", "cjct")
 	pb.AddPause(otlayout.GSUB, u.pauseReorder)
 	// Standard typographic presentation, then positioning.
-	for _, f := range [...]string{"abvs", "blws", "calt", "clig", "haln", "liga", "pres", "psts", "rclt", "rlig",
-		"curs", "dist", "kern", "mark", "abvm", "blwm", "mkmk"} {
-		pb.EnableFeature(tag(f))
-	}
+	addFeatures(pb, c, 0, "abvs", "blws", "calt", "clig", "haln", "liga", "pres", "psts", "rclt", "rlig",
+		"curs", "dist", "kern", "mark", "abvm", "blwm", "mkmk")
 }
 
 // Prepare normalises, decomposes the split vowels (the document validates

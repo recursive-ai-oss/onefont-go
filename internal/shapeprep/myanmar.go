@@ -11,6 +11,7 @@ const (
 	MyanmarConsonant   MyanmarCat = 'C' // consonant (C)
 	MyanmarKinziBase   MyanmarCat = 'k' // U+1004, U+101B, U+105A: consonants that can start a kinzi
 	MyanmarIndVowel    MyanmarCat = 'I' // independent vowel (IV)
+	MyanmarWa          MyanmarCat = 'W' // U+101D, U+1025, U+104E: bases that do not take a place in a stack
 	MyanmarDigit       MyanmarCat = 'D' // digit one to nine (D)
 	MyanmarPlaceholder MyanmarCat = 'G' // generic base (GB)
 	MyanmarHalant      MyanmarCat = 'H' // U+1039 (H)
@@ -38,6 +39,10 @@ func MyanmarCategory(r rune) (MyanmarCat, Position) {
 	switch r {
 	case 0x1004, 0x101B, 0x105A:
 		return MyanmarKinziBase, PosNone
+	case 0x101D, 0x1025, 0x104E:
+		// A halant before these ends the cluster: the marks it takes in the
+		// document do not apply, and shaping engines start a new cluster.
+		return MyanmarWa, PosNone
 	case 0x1039:
 		return MyanmarHalant, PosNone
 	case 0x103A:
@@ -97,7 +102,7 @@ func MyanmarCategory(r rune) (MyanmarCat, Position) {
 // The order of the parts is strict: the medials (ya, ra, wa, ha) come before
 // the vowels, so a medial after a vowel starts a new, broken, cluster.
 const (
-	myanmarBase = `[CkIDG]v?`
+	myanmarBase = `[CkIDGW]v?`
 	myanmarK    = `ksH`
 	myanmarBody = `(?:H[CkI]v?)*s*(?:ys?)?r?(?:ws?|w?hs?)?p*u*d*A*(?:Bs?)?` +
 		`(?:th?s*u*A*(?:Bs?)?)*(?:T(?:A?B?s?|s?A?))*V*`
