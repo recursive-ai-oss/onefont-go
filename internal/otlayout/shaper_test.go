@@ -43,6 +43,9 @@ func shapeDefault(u *ucdData, f *testFont, text []rune, rtl bool, script, lang s
 	if rtl {
 		dir = RTL
 	}
+	pb.SetZeroMarkAdvances(ZeroMarksLate)
+	pb.SetCoords(f.coords)
+	pb.SetContourPoints(f.points)
 	pb.AddDefaultFeatures(dir)
 	plan := pb.Build(user)
 
@@ -88,6 +91,9 @@ func shapeDefault(u *ucdData, f *testFont, text []rune, rtl bool, script, lang s
 	b.PreparePositions()
 	for i := range b.ID {
 		b.Ax[i] = f.advance(b.ID[i])
+		if b.Props[i]&PropDefaultIgnorable != 0 {
+			b.Ax[i] = 0 // before the lookups, so attachments do not count its width
+		}
 	}
 	kernOff := false
 	for _, ft := range user {
@@ -95,10 +101,10 @@ func shapeDefault(u *ucdData, f *testFont, text []rune, rtl bool, script, lang s
 			kernOff = ft.Value == 0
 		}
 	}
+	plan.ApplyGPOS(b)
 	if !kernOff && !HasFeature(gpos, TagOf("kern"), scripts, langs) {
 		legacyKern(f, b)
 	}
-	plan.ApplyGPOS(b)
 	b.ZeroMarkAdvances()
 
 	space := f.cmap(' ')

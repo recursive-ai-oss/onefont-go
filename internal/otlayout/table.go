@@ -10,6 +10,7 @@ type Table struct {
 	features []byte
 	lookups  []byte
 	gpos     bool
+	featVars []byte // FeatureVariations table (header 1.1), or nil
 }
 
 // ParseTable reads the header of a GSUB (gpos false) or GPOS (gpos true)
@@ -27,6 +28,11 @@ func ParseTable(data []byte, gpos bool) (*Table, error) {
 		return nil, errors.New("otlayout: layout table list offset out of range")
 	}
 	t.scripts, t.features, t.lookups = data[so:], data[fo:], data[lo:]
+	if u16(data, 2) >= 1 && len(data) >= 14 {
+		if o := u32(data, 10); o != 0 && o < len(data) {
+			t.featVars = data[o:]
+		}
+	}
 	return t, nil
 }
 

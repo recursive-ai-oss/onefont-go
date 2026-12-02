@@ -1,12 +1,15 @@
 package otlayout
 
+import "recursiveai.org/go/onefont/internal/varstore"
+
 // GDEF is a parsed Glyph Definition table header. A nil *GDEF is valid and
 // means the font has none.
 type GDEF struct {
 	data         []byte
 	glyphClasses []byte
 	markAttach   []byte
-	markSets     []byte // MarkGlyphSetsTable
+	markSets     []byte          // MarkGlyphSetsTable
+	varStore     *varstore.Store // GDEF 1.3 item variation store, or nil
 }
 
 // ParseGDEF reads the GDEF header. It returns nil for a table too short to
@@ -21,7 +24,24 @@ func ParseGDEF(data []byte) *GDEF {
 	if u16(data, 2) >= 2 {
 		g.markSets = subAt(data, 12)
 	}
+	if u16(data, 2) >= 3 && len(data) >= 18 {
+		// GDEF 1.3: Offset32 to the ItemVariationStore that GPOS device
+		// tables in VariationIndex format refer to.
+		if o := u32(data, 14); o != 0 && o < len(data) {
+			if s, err := varstore.Parse(data[o:]); err == nil {
+				g.varStore = s
+			}
+		}
+	}
 	return g
+}
+
+// VarStore returns the table's item variation store, nil when it has none.
+func (g *GDEF) VarStore() *varstore.Store {
+	if g == nil {
+		return nil
+	}
+	return g.varStore
 }
 
 // HasGlyphClasses reports whether the font defines glyph classes.

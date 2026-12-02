@@ -1,5 +1,7 @@
 package onefont
 
+import "math"
+
 // Limits for composite glyphs. Components nest by glyph reference, so a font
 // can build an exponential tree or a cycle from a few bytes.
 const (
@@ -385,4 +387,39 @@ func emitContour(sink PathSink, xs, ys []float32, fl []uint8) {
 		sink.QuadTo(cx, cy, sx, sy)
 	}
 	sink.Close()
+}
+
+// ContourPoint returns the position of point n of glyph g's outline, in font
+// units, counting the points of a composite glyph after its components are
+// placed. GPOS anchors of format 2 name glyph points this way. ok is false
+// for a face without TrueType outlines, an invalid glyph, or a point the
+// glyph does not have.
+func (f *Face) ContourPoint(g GlyphID, n int) (x, y int32, ok bool) {
+	return f.contourPoint(g, n, nil)
+}
+
+// ContourPoint is Face.ContourPoint at the instance, so a variable glyph's
+// points have moved with the design.
+func (in *Instance) ContourPoint(g GlyphID, n int) (x, y int32, ok bool) {
+	if !in.active {
+		return in.face.contourPoint(g, n, nil)
+	}
+	return in.face.contourPoint(g, n, in)
+}
+
+func (f *Face) contourPoint(g GlyphID, n int, in *Instance) (x, y int32, ok bool) {
+	if f.format != OutlineTrueType || int(g) >= f.numGlyphs || n < 0 {
+		return 0, 0, false
+	}
+	var vc *varCtx
+	if in != nil && in.vt.gvar != nil {
+		vc = &varCtx{in.vt.gvar, in.coords}
+	}
+	s := f.getScratch()
+	defer f.putScratch(s)
+	s.xs, s.ys, s.fl, s.ends, s.stack, s.comp = s.xs[:0], s.ys[:0], s.fl[:0], s.ends[:0], s.stack[:0], s.comp[:0]
+	if err := f.loadGlyf(s, int(g), vc); err != nil || n >= len(s.xs) {
+		return 0, 0, false
+	}
+	return int32(math.Floor(float64(s.xs[n]) + 0.5)), int32(math.Floor(float64(s.ys[n]) + 0.5)), true
 }
