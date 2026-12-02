@@ -12,10 +12,10 @@ func ExampleFace_Kerning() {
 	if err != nil {
 		panic(err)
 	}
-	// The test font kerns glyphs 1 and 2 by -30 in its legacy kern table; the
-	// shaper puts the left half of such a value into the left advance.
+	// The test font kerns glyphs 1 and 2 by -30 in its legacy kern table, and
+	// that is the pair's value.
 	fmt.Println(face.Kerning(1, 2), face.Kerning(2, 1))
-	// Output: -15 0
+	// Output: -30 0
 }
 
 func ExamplePath_Bounds() {

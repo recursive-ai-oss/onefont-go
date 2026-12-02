@@ -10,12 +10,12 @@ import (
 
 func TestKerningLegacyTable(t *testing.T) {
 	f := mustParse(t, fonttest.TrueType())
-	// The test font's kern table holds (1,2) = -30 and (2,3) = 15. The shaper
-	// puts half of a legacy value (rounded down) into the left advance.
+	// The test font's kern table holds (1,2) = -30 and (2,3) = 15, and Kerning
+	// reports those values. Shaping splits them between the two glyphs.
 	for _, c := range []struct {
 		l, r GlyphID
 		want int32
-	}{{1, 2, -15}, {2, 3, 7}, {3, 1, 0}, {1, 1, 0}, {1, 900, 0}} {
+	}{{1, 2, -30}, {2, 3, 15}, {3, 1, 0}, {1, 1, 0}, {1, 900, 0}} {
 		if got := f.Kerning(c.l, c.r); got != c.want {
 			t.Errorf("Kerning(%d,%d) = %d, want %d", c.l, c.r, got, c.want)
 		}
@@ -23,7 +23,7 @@ func TestKerningLegacyTable(t *testing.T) {
 	// A reused Shaper answers as a fresh one does.
 	s := NewShaper()
 	for range 3 {
-		if got := s.Kerning(f, 1, 2); got != -15 {
+		if got := s.Kerning(f, 1, 2); got != -30 {
 			t.Errorf("Shaper.Kerning = %d", got)
 		}
 	}

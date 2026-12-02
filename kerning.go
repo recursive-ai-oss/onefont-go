@@ -7,17 +7,18 @@ import (
 	"recursiveai.org/go/onefont/internal/ucd"
 )
 
-// Kerning returns the adjustment the face gives the glyph pair (left, right)
-// when the two are set next to each other, left to right, in the Latin script
-// with the default features: the left glyph's advance with kerning on minus
-// its advance with kerning off, in font units. Negative values tighten the
-// pair.
+// Kerning returns the pair adjustment the font defines for the glyph pair
+// (left, right): the x-advance adjustment of the first glyph in the pair
+// positioning of the font's GPOS "kern" feature (Latin script, default
+// language), or, for a font whose GPOS has no kern feature, the pair's value
+// in its legacy kern table (see [Face.LegacyKern]). It is in font units, at
+// the instance's design for an [*Instance]. Negative values tighten the pair.
+// A pair the font does not adjust gives 0, as does a glyph ID the font does
+// not have.
 //
-// The source is the font's GPOS "kern" feature or, for a font whose GPOS has
-// none for Latin, its legacy kern table. The shaper splits a legacy value
-// between the left glyph's advance and the right glyph's offset, so for such
-// a font the result is the left half of the table's value. A pair the font
-// does not adjust gives 0, as does a glyph ID the font does not have.
+// This is the value the font states, not what shaping makes of it: shaping a
+// font with only a legacy kern table splits the value between the two
+// glyphs, so the first glyph's advance changes by about half of it.
 // Substitution is not applied: the glyphs are taken as they are, so ask
 // about the glyphs the characters map to, not about a ligature's parts.
 //
@@ -56,14 +57,18 @@ func (s *Shaper) Kerning(font Font, left, right GlyphID) int32 {
 	if face == nil || int(left) >= face.numGlyphs || int(right) >= face.numGlyphs {
 		return 0
 	}
-	on := s.pairAdvance(face, inst, left, right, true)
-	off := s.pairAdvance(face, inst, left, right, false)
+	on, legacy := s.pairAdvance(face, inst, left, right, true)
+	if legacy {
+		return face.LegacyKern(left, right)
+	}
+	off, _ := s.pairAdvance(face, inst, left, right, false)
 	return on - off
 }
 
 // pairAdvance positions the two glyphs with the Latin plan, with or without
-// kerning, and returns the first glyph's advance.
-func (s *Shaper) pairAdvance(face *Face, inst *Instance, left, right GlyphID, kern bool) int32 {
+// kerning, and returns the first glyph's advance and whether the legacy kern
+// table, not GPOS, was the source.
+func (s *Shaper) pairAdvance(face *Face, inst *Instance, left, right GlyphID, kern bool) (int32, bool) {
 	s.face, s.inst = face, inst
 	s.params = shapeParams{features: s.params.features[:0]}
 	if !kern {
@@ -86,9 +91,10 @@ func (s *Shaper) pairAdvance(face *Face, inst *Instance, left, right GlyphID, ke
 	for i, g := range b.ID {
 		b.Ax[i] = s.advance(g)
 	}
-	if e.kernless && !e.kernOff {
+	legacy := e.kernless && !e.kernOff
+	if legacy {
 		s.legacyKern()
 	}
 	e.plan.ApplyGPOS(b)
-	return b.Ax[0]
+	return b.Ax[0], legacy
 }

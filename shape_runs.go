@@ -30,16 +30,19 @@ type TextRun struct {
 // carried. Language and features apply to every run. [WithDirection] sets
 // the direction of the runs whose Direction is [DirectionAuto].
 //
-// A nil font, or a text longer than 1 GiB, ends the iteration without
-// yielding anything; check the font first.
+// Each run is yielded as a [ShapedRun], as [FallbackChain.ShapeRuns] does,
+// with Start and End the clamped bounds, Font 0, Level 0 or 1 by the
+// direction the run was shaped in, and Run never nil when the error is nil. A
+// nil font, or a text longer than 1 GiB, yields one non-nil error wrapping
+// [ErrInvalidArgument] or [ErrLimit] and ends the iteration.
 //
 // Bounds that fall outside the text are clamped to it, and a run whose End is
 // before its Start is empty; a bound inside a character shapes the
 // invalid bytes as U+FFFD, as [Shape] does. The runs need not tile the text.
 // The Shaper is used while the iteration runs, so it must not be used
 // elsewhere at the same time.
-func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...ShapeOption) iter.Seq2[TextRun, *Run] {
-	return func(yield func(TextRun, *Run) bool) {
+func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...ShapeOption) iter.Seq2[ShapedRun, error] {
+	return func(yield func(ShapedRun, error) bool) {
 		if s.glyphFn == nil {
 			s.init()
 		}
@@ -58,6 +61,7 @@ func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...Shape
 				s.params.dir = tr.Direction
 			}
 			if err := s.shapeWithParams(&run, text[start:end], font); err != nil {
+				yield(ShapedRun{Start: start, End: end}, err)
 				return
 			}
 			for i := range run.Clusters {
@@ -69,7 +73,11 @@ func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...Shape
 			if run.Script != "Zyyy" && !fixed {
 				carried = run.Script
 			}
-			if !yield(tr, &run) {
+			level := BidiLevel(0)
+			if run.Direction == DirectionRTL {
+				level = 1
+			}
+			if !yield(ShapedRun{Start: start, End: end, Level: level, Run: &run}, nil) {
 				return
 			}
 		}
