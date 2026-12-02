@@ -53,3 +53,12 @@ var noSignBases = map[rune]bool{
 	0xd3d: true,
 	0xd4e: true,
 }
+
+// avagrahaTakesMarks are the avagrahas. They accept nukta, syllable modifier
+// and Vedic signs, and reject vowel signs and the halant.
+var avagrahaTakesMarks = map[rune]bool{0x93d: true, 0x9bd: true, 0xabd: true, 0xb3d: true, 0xc3d: true, 0xcbd: true, 0xd3d: true}
+
+// unlistedSigns are signs added to Unicode after the Indic tables the
+// reference shapers follow were fixed; they stay outside the clusters that
+// the letters of noSignBases would otherwise reject them from.
+var unlistedSigns = map[rune]bool{0xb55: true, 0xc80: true, 0xd04: true}

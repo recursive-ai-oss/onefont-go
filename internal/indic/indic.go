@@ -329,9 +329,16 @@ func badPair(base, sign rune) bool {
 		return false
 	}
 	if noSignBases[base] {
+		if unlistedSigns[sign] {
+			return false
+		}
 		switch c, _ := shapeprep.IndicCategory(sign); c {
-		case shapeprep.IndicMatra, shapeprep.IndicNukta, shapeprep.IndicModifier, shapeprep.IndicVedic, shapeprep.IndicHalant:
+		case shapeprep.IndicMatra, shapeprep.IndicHalant:
 			return true
+		case shapeprep.IndicAnudatta, shapeprep.IndicNukta, shapeprep.IndicModifier, shapeprep.IndicVedic:
+			// An avagraha takes these without a dotted circle; the other
+			// letters in the table do not.
+			return !avagrahaTakesMarks[base]
 		}
 		return false
 	}

@@ -29,6 +29,15 @@ func (i *Instance) shapeFont() (*Face, *Instance) {
 // without the tables a feature needs just shapes without that feature.
 var ErrShape = errors.New("onefont: cannot shape")
 
+// ErrLimit reports a run that hit a limit of the shaper: the substitution
+// lookups of the font would have grown the run past the growth limit, which
+// is four times its length in characters and at most 2^20 glyphs more than
+// that (and never less than 8192 glyphs). Shape returns it with an empty run;
+// retry with a shorter text, or with features that avoid the lookups. It is
+// matched with errors.Is. Work budgets (steps spent in lookups) are not
+// errors: when one runs out, the remaining lookups are not applied.
+var ErrLimit = errors.New("onefont: shaping limit exceeded")
+
 // maxShapeText is the longest text, in bytes, one shaping call takes. Text
 // positions are kept in 32 bits.
 const maxShapeText = 1 << 30
@@ -213,17 +222,19 @@ var shaperPool = sync.Pool{New: func() any { return NewShaper() }}
 // allocating, keep a Shaper and a Run and call [Shaper.Shape].
 //
 // Text is UTF-8; each invalid byte shapes as U+FFFD. The error is non-nil
-// only when font is nil or the text is longer than 1 GiB.
+// when font is nil or the text is longer than 1 GiB ([ErrShape]), or when
+// the font's lookups would grow the run past the growth limit ([ErrLimit]).
 //
 // A hostile font cannot make Shape run long or grow without bound. For a
 // text of n characters, the lookups of each table together take at most about
 // (n+8)*(64+4*L) steps for L lookups plus a fixed allowance; when that runs
 // out the remaining lookups are skipped and the glyphs so far are returned.
-// Substitution stops growing the run at 32*n glyphs (8192 at least), lookups
-// applied from inside lookups nest at most 8 deep, and no lookup list, class
-// table or extension chain is followed by recursion. The result is then a
-// valid run, only not the one a well-formed font would give. Memory is
-// proportional to the run's final length, at most 32 times the text's.
+// A run may not grow past 4*n glyphs (8192 at least), nor by more than 2^20
+// glyphs: a substitution that would pass that makes Shape return [ErrLimit]
+// instead of a truncated run. Lookups applied from inside lookups nest at
+// most 8 deep, and no lookup list, class table or extension chain is followed
+// by recursion. Memory is proportional to the run's length, so it is bounded
+// by the text's length plus the growth limit.
 func Shape(text string, font ShapeFont, opts ...ShapeOption) (*Run, error) {
 	s := shaperPool.Get().(*Shaper)
 	defer shaperPool.Put(s)
