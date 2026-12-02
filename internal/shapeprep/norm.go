@@ -175,7 +175,6 @@ type Normalizer struct {
 	// Hebrew also composes Hebrew base letters with points into the
 	// presentation forms U+FB1D to U+FB4F where Covers allows it.
 	Hebrew bool
-
 }
 
 func (n *Normalizer) covers(r rune) bool { return n.Covers == nil || n.Covers(r) }
