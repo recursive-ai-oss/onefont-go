@@ -87,6 +87,10 @@ func charProps(r rune) (cat, pos uint8) {
 	case shapeprep.IndicNukta, shapeprep.IndicAnudatta:
 		pos = posBelowC
 	case shapeprep.IndicMatra:
+		if r == 0x0CD5 || r == 0x0CD6 {
+			// Kannada length marks go after everything that has a form of its own.
+			return cat, posSMVD
+		}
 		switch p {
 		case shapeprep.PosPre:
 			pos = posPreM
