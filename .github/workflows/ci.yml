@@ -56,7 +56,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          ! git grep -nE '"unsafe"|import "C"|"os/exec"|"net/http"' -- ':!bench' ':!tools' ':!*_test.go'
+          ! git grep -nE '"unsafe"|import "C"|"os/exec"|"net/http"' -- '*.go' ':!bench' ':!tools' ':!*_test.go'
           ! grep -q '^require' go.mod
 
       - name: vet
