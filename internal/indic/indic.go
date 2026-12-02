@@ -129,9 +129,15 @@ func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	}
 }
 
-// Behavior keeps the advances marks have in the font: the script's fonts
-// place marks with GPOS, and the shaper leaves their widths alone.
-func (s *Shaper) Behavior() shaping.Behavior { return shaping.KeepMarkAdvances }
+// Behavior keeps the advances marks have in the font: spacing vowel signs
+// have a width of their own and the script's fonts place marks with GPOS.
+// Sinhala is the exception: its marks are zeroed by their glyph class.
+func (s *Shaper) Behavior() shaping.Behavior {
+	if s.cfg.virama == 0x0DCA {
+		return 0
+	}
+	return shaping.KeepMarkAdvances
+}
 
 // Prepare normalises the run, splits it into syllables and puts a dotted
 // circle on each broken one. Per character it records the category, the
@@ -183,6 +189,7 @@ func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
 // masks the reordering stages use.
 func (s *Shaper) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buffer) {
 	s.plan = plan
+	s.cfg = configFor(c.Script)
 	if s.cachePlan != plan {
 		clear(s.posCache)
 		s.cachePlan = plan
@@ -191,7 +198,17 @@ func (s *Shaper) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buff
 	if c.Glyph != nil {
 		s.virama = c.Glyph(s.cfg.virama)
 	}
-	mk := func(t string) uint32 { m, _, _ := plan.FeatureMask(tag(t)); return m }
+	// A feature the caller turned off gets no mask, so the reordering treats
+	// it as absent (a syllable has no reph when rphf is off).
+	mk := func(t string) uint32 {
+		for _, f := range c.Features {
+			if f.Tag == tag(t) && f.Value == 0 {
+				return 0
+			}
+		}
+		m, _, _ := plan.FeatureMask(tag(t))
+		return m
+	}
 	s.m = masks{rphf: mk("rphf"), pref: mk("pref"), blwf: mk("blwf"), abvf: mk("abvf"), half: mk("half"),
 		pstf: mk("pstf"), cjct: mk("cjct"), akhn: mk("akhn"), init: mk("init")}
 	for i := range b.ID {

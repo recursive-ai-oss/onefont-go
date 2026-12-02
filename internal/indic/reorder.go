@@ -1,6 +1,8 @@
 package indic
 
 import (
+	"fmt"
+	"os"
 	"slices"
 
 	"recursiveai.org/go/onefont/internal/otlayout"
@@ -81,7 +83,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	// Reph: Ra and Halant at the start, when the script forms one (the
 	// syllable has more after them).
 	switch {
-	case start+3 <= end && cat(b, start) == catRa && cat(b, start+1) == catH &&
+	case s.m.rphf != 0 && start+3 <= end && cat(b, start) == catRa && cat(b, start+1) == catH &&
 		((cfg.rephMode == rephImplicit && !isJoiner(cat(b, start+2))) ||
 			(cfg.rephMode == rephExplicit && cat(b, start+2) == catZWJ)):
 		limit += 2
@@ -89,7 +91,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			limit++
 		}
 		hasReph = true
-	case cfg.rephMode == rephLog && cat(b, start) == catRepha:
+	case s.m.rphf != 0 && cfg.rephMode == rephLog && cat(b, start) == catRepha:
 		limit++
 		for limit < end && isJoiner(cat(b, limit)) {
 			limit++
@@ -99,13 +101,13 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	// Base: the last consonant that has no below-base or post-base form
 	// (post-base forms must follow below-base ones); a ZWJ after a halant
 	// stops the search and the base lies after it.
-	i, seenBelow, cand := end, false, -1
+	i, seenBelow, cand, found := end, false, -1, false
 	for {
 		i--
 		if isCons(cat(b, i)) {
 			p := pos(b, i)
 			if p != posBelowC && (p != posPostC || seenBelow) {
-				base = i
+				base, found = i, true
 				break
 			}
 			if p == posBelowC {
@@ -113,14 +115,15 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			}
 			cand = i
 		} else if start < i && cat(b, i) == catZWJ && cat(b, i-1) == catH {
-			if cand >= 0 {
-				base = cand
-			}
 			break
 		}
 		if i <= limit {
 			break
 		}
+	}
+	// With no consonant fit to be the base, the first one after the reph is.
+	if !found && cand >= 0 {
+		base = cand
 	}
 	// Pre-base-reordering Ra: mark the halant and Ra after the base.
 	if s.m.pref != 0 && base+2 < end {
@@ -198,6 +201,12 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	post := s.m.blwf | s.m.abvf | s.m.pstf
 	for j := base + 1; j < end; j++ {
 		b.Mask[j] |= post
+	}
+	if os.Getenv("DBGI") != "" {
+		for j := start; j < end; j++ {
+			fmt.Printf("  [%d] id=%d cat=%d pos=%d mask=%x\n", j, b.ID[j], cat(b, j), pos(b, j), b.Mask[j])
+		}
+		fmt.Printf("  masks %+v base=%d hasReph=%v\n", s.m, base, hasReph)
 	}
 	// A ZWNJ stops the half forms of the consonants before it.
 	for j := start + 1; j < end; j++ {
