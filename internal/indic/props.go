@@ -90,6 +90,8 @@ func charProps(r rune) (cat, pos uint8) {
 		switch p {
 		case shapeprep.PosPre:
 			pos = posPreM
+		case shapeprep.PosAbove:
+			pos = posAfterSub
 		case shapeprep.PosBelow:
 			pos = posAfterSub
 		case shapeprep.PosPost:

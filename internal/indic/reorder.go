@@ -101,7 +101,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	// Base: the last consonant that has no below-base or post-base form
 	// (post-base forms must follow below-base ones); a ZWJ after a halant
 	// stops the search and the base lies after it.
-	i, seenBelow, cand, found := end, false, -1, false
+	i, seenBelow, cand, found, zwjStop := end, false, -1, false, false
 	for {
 		i--
 		if isCons(cat(b, i)) {
@@ -115,6 +115,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			}
 			cand = i
 		} else if start < i && cat(b, i) == catZWJ && cat(b, i-1) == catH {
+			zwjStop = true
 			break
 		}
 		if i <= limit {
@@ -124,6 +125,8 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	// With no consonant fit to be the base, the first one after the reph is.
 	if !found && cand >= 0 {
 		base = cand
+	} else if !found && zwjStop {
+		base = end
 	}
 	// Pre-base-reordering Ra: mark the halant and Ra after the base.
 	if s.m.pref != 0 && base+2 < end {
