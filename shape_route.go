@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"recursiveai.org/go/onefont/internal/indic"
 	"recursiveai.org/go/onefont/internal/shaping"
 	"recursiveai.org/go/onefont/internal/ucd"
 )
@@ -12,7 +13,7 @@ var (
 	newDefaultShaper                     = shaping.NewDefault
 	newHebrewShaper  shaping.Constructor = shaping.NewHebrew
 	newArabicShaper  shaping.Constructor = shaping.NewDefault // Arabic, Syriac, N'Ko and the other cursive joining scripts
-	newIndicShaper   shaping.Constructor = shaping.NewDefault // Devanagari to Sinhala
+	newIndicShaper   shaping.Constructor = indic.New          // Devanagari to Sinhala
 	newUSEShaper     shaping.Constructor = shaping.NewDefault // Universal Shaping Engine scripts
 	newKhmerShaper   shaping.Constructor = shaping.NewDefault
 	newMyanmarShaper shaping.Constructor = shaping.NewDefault

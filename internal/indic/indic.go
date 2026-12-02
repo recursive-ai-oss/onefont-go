@@ -1,0 +1,253 @@
+// Package indic is the shaper for the Indic scripts of Microsoft's script
+// development pages: Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil,
+// Telugu, Kannada, Malayalam and Sinhala.
+//
+// Shaping goes in the stages those pages describe. Characters are split into
+// syllables and dotted circles are put on broken ones (Prepare). The
+// characters of each syllable are then put in the order the basic features
+// expect, with a per-glyph mask for each basic feature (the initial
+// reordering, run once the localised forms are in). Once the basic features
+// ran, the glyphs that need a final place are moved there (the final
+// reordering), and the presentation forms and positioning follow.
+package indic
+
+import (
+	"recursiveai.org/go/onefont/internal/otlayout"
+	"recursiveai.org/go/onefont/internal/shapeprep"
+	"recursiveai.org/go/onefont/internal/shaping"
+	"recursiveai.org/go/onefont/internal/ucd"
+)
+
+// New returns an Indic shaper.
+func New() shaping.Shaper { return &Shaper{} }
+
+var tag = otlayout.TagOf
+
+// Features of the basic shaping stage, in the order they apply, each its own
+// stage. Those flagged per-glyph take effect only on glyphs the reordering
+// gave their bit.
+var basicFeatures = [...]struct {
+	tag      otlayout.Tag
+	perGlyph bool
+}{
+	{tag("nukt"), false}, {tag("akhn"), false}, {tag("rphf"), true}, {tag("rkrf"), false},
+	{tag("pref"), true}, {tag("blwf"), true}, {tag("abvf"), true}, {tag("half"), true},
+	{tag("pstf"), true}, {tag("vatu"), false}, {tag("cjct"), true},
+}
+
+// presentation lists the features after the final reordering.
+var presentationFeatures = [...]struct {
+	tag      otlayout.Tag
+	perGlyph bool
+}{
+	{tag("init"), true}, {tag("pres"), false}, {tag("abvs"), false}, {tag("blws"), false},
+	{tag("psts"), false}, {tag("haln"), false},
+}
+
+// masks are the plan's feature bits the reordering sets per glyph.
+type masks struct {
+	rphf, pref, blwf, abvf, half, pstf, cjct, akhn, init uint32
+}
+
+// Shaper is the Indic shaper. It keeps per-run scratch and is not safe for
+// concurrent use; the engine gives each root shaper its own.
+type Shaper struct {
+	shaping.Base
+
+	cfg     config
+	newSpec bool
+	virama  uint32
+
+	plan *otlayout.Plan
+	m    masks
+	// consonant forms the face has, by glyph: posBaseC when it has none.
+	posCache  map[uint32]uint8
+	cachePlan *otlayout.Plan
+	scratch   otlayout.Buffer
+	probe     [3]uint32
+
+	norm     shapeprep.Normalizer
+	an       shapeprep.IndicAnalyzer
+	runes    []rune
+	src      []int32
+	cat, pos []uint8
+	syl      []uint8
+	order    []int32
+	tmp      []uint32
+	tmp8     []uint8
+	tmp16    []uint16
+}
+
+// Features adds the Indic feature set: localised forms and composition,
+// then the basic shaping features with a stage each, then (after the final
+// reordering) the presentation forms and the common features.
+func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
+	s.cfg = configFor(c.Script)
+	s.newSpec = false
+	if _, t, ok := c.GSUB.SelectScript(c.ScriptTags); ok {
+		s.newSpec = t&0xFF == '2'
+	}
+	has := func(t otlayout.Tag) bool {
+		return otlayout.HasFeature(c.GSUB, t, c.ScriptTags, c.LangTags) || otlayout.HasFeature(c.GPOS, t, c.ScriptTags, c.LangTags)
+	}
+	const manual = otlayout.FeatureManualZWJ | otlayout.FeatureManualZWNJ
+	add := func(t otlayout.Tag, flags otlayout.FeatureFlags) {
+		if has(t) {
+			pb.AddFeature(t, flags, 1)
+		}
+	}
+	add(tag("rvrn"), 0)
+	pb.AddPause(otlayout.GSUB, nil)
+	if c.Dir == otlayout.RTL {
+		add(tag("rtla"), 0)
+		add(tag("rtlm"), 0)
+	} else {
+		add(tag("ltra"), 0)
+		add(tag("ltrm"), 0)
+	}
+	add(tag("locl"), 0)
+	add(tag("ccmp"), 0)
+	pb.AddPause(otlayout.GSUB, s.initialReordering)
+	for _, f := range basicFeatures {
+		fl := manual
+		if f.perGlyph {
+			fl |= otlayout.FeaturePerGlyph
+		}
+		add(f.tag, fl)
+		pb.AddPause(otlayout.GSUB, nil)
+	}
+	pb.AddPause(otlayout.GSUB, s.finalReordering)
+	for _, f := range presentationFeatures {
+		fl := manual
+		if f.perGlyph {
+			fl |= otlayout.FeaturePerGlyph
+		}
+		add(f.tag, fl)
+	}
+	for _, t := range [...]string{"calt", "clig", "abvm", "blwm", "mark", "mkmk", "rlig", "curs", "dist", "kern", "liga", "rclt"} {
+		add(tag(t), 0)
+	}
+}
+
+// Prepare normalises the run, splits it into syllables and puts a dotted
+// circle on each broken one. Per character it records the category, the
+// reordering class and the syllable number for Setup.
+func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
+	s.normalize(c, t)
+	cats, _, sylls := s.an.Analyze(t.Runes)
+	_ = cats
+	n := len(t.Runes)
+	s.runes, s.src = s.runes[:0], s.src[:0]
+	s.cat, s.pos, s.syl = s.cat[:0], s.pos[:0], s.syl[:0]
+	serial := uint8(0)
+	for k := 0; k < len(sylls); k++ {
+		sy := sylls[k]
+		// A dot reph is a character of its own to the analyser; it belongs
+		// to the consonant syllable that follows it.
+		if t.Runes[sy.Start] == 0x0D4E && sy.End == sy.Start+1 && k+1 < len(sylls) && sylls[k+1].Kind == shapeprep.KindConsonant {
+			sylls[k+1].Start = sy.Start
+			continue
+		}
+		var syn uint8
+		if sy.Kind != shapeprep.KindNonCluster {
+			serial = serial%254 + 1
+			syn = serial
+		}
+		if sy.NeedsDottedCircle() {
+			s.runes = append(s.runes, 0x25CC)
+			s.src = append(s.src, t.Src[sy.Start])
+			cat, pos := charProps(0x25CC)
+			s.cat, s.pos, s.syl = append(s.cat, cat), append(s.pos, pos), append(s.syl, syn)
+		}
+		for i := sy.Start; i < sy.End; i++ {
+			r := t.Runes[i]
+			s.runes = append(s.runes, r)
+			s.src = append(s.src, t.Src[i])
+			cat, pos := charProps(r)
+			if syn == 0 {
+				cat, pos = 0, 0
+			}
+			s.cat, s.pos, s.syl = append(s.cat, cat), append(s.pos, pos), append(s.syl, syn)
+		}
+	}
+	_ = n
+	t.Runes, s.runes = s.runes, t.Runes
+	t.Src, s.src = s.src, t.Src
+}
+
+// Setup gives every glyph its category, class and syllable, and prepares the
+// masks the reordering stages use.
+func (s *Shaper) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buffer) {
+	s.plan = plan
+	if s.cachePlan != plan {
+		clear(s.posCache)
+		s.cachePlan = plan
+	}
+	s.virama = 0
+	if c.Glyph != nil {
+		s.virama = c.Glyph(s.cfg.virama)
+	}
+	mk := func(t string) uint32 { m, _, _ := plan.FeatureMask(tag(t)); return m }
+	s.m = masks{rphf: mk("rphf"), pref: mk("pref"), blwf: mk("blwf"), abvf: mk("abvf"), half: mk("half"),
+		pstf: mk("pstf"), cjct: mk("cjct"), akhn: mk("akhn"), init: mk("init")}
+	for i := range b.ID {
+		if i < len(s.cat) {
+			b.Props[i] = withInfo(b.Props[i], s.cat[i], s.pos[i])
+			b.Syllable[i] = s.syl[i]
+		}
+	}
+	if c.GSUB == nil {
+		// Without substitutions no stage runs, but the glyphs still need
+		// their places.
+		s.initialReordering(b)
+		s.finalReordering(b)
+	}
+}
+
+// normalize decomposes what the face cannot show whole and recomposes only
+// a consonant with its nukta: matras stay split, since the reordering and
+// the features expect the parts.
+func (s *Shaper) normalize(c *shaping.Context, t *shaping.Text) {
+	s.norm = shapeprep.Normalizer{Covers: c.Covers, Mode: shapeprep.NormDecompose}
+	if s.src == nil {
+		s.src = make([]int32, 0, len(t.Runes))
+	}
+	var idx []int32
+	s.runes, idx = s.norm.Normalize(s.runes[:0], s.src[:0], t.Runes)
+	for i, k := range idx {
+		idx[i] = t.Src[k]
+	}
+	// Compose a consonant and nukta into the character the face has.
+	out, oi := s.runes[:0], idx[:0]
+	for i := 0; i < len(s.runes); i++ {
+		r := s.runes[i]
+		if i+1 < len(s.runes) && isNukta(s.runes[i+1]) {
+			if ab, ok := composeNukta(r, s.runes[i+1]); ok && c.Covers(ab) {
+				out, oi = append(out, ab), append(oi, idx[i])
+				i++
+				continue
+			}
+		}
+		out, oi = append(out, r), append(oi, idx[i])
+	}
+	t.Runes, s.runes = out, t.Runes
+	t.Src, s.src = oi, t.Src
+}
+
+func isNukta(r rune) bool {
+	c, _ := shapeprep.IndicCategory(r)
+	return c == shapeprep.IndicNukta
+}
+
+// composeNukta composes a letter and a following nukta into the single
+// character Unicode has for them, if any. The pair for Bengali YA is an
+// exclusion in Unicode but a letter the fonts have, so it is allowed too.
+func composeNukta(a, b rune) (rune, bool) {
+	if ucd.GeneralCategoryOf(a) == ucd.GC_Mn || ucd.GeneralCategoryOf(a) == ucd.GC_Mc {
+		return 0, false
+	}
+	if a == 0x09AF && b == 0x09BC {
+		return 0x09DF, true
+	}
+	return shapeprep.ComposePair(a, b)
+}
