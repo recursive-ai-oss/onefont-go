@@ -70,3 +70,49 @@ func Mirror(r rune) (rune, bool) {
 	}
 	return r, false
 }
+
+type decompEntry struct {
+	r      rune
+	off, n uint16
+}
+
+type composePair struct{ first, second, composite rune }
+
+// CombiningClass returns the Canonical_Combining_Class of r.
+func CombiningClass(r rune) uint8 { return cccTable.Get(r) }
+
+// Decomposition returns the canonical decomposition mapping of r: one step
+// of it, not recursive, and without the algorithmic Hangul syllable
+// mappings. It returns nil when r has none. The result is shared and must
+// not be modified.
+func Decomposition(r rune) []rune {
+	i := sort.Search(len(decompEntries), func(i int) bool { return decompEntries[i].r >= r })
+	if i < len(decompEntries) && decompEntries[i].r == r {
+		e := decompEntries[i]
+		return decompPool[e.off : e.off+e.n : e.off+e.n]
+	}
+	return nil
+}
+
+func searchPair(ps []composePair, a, b rune) (rune, bool) {
+	i := sort.Search(len(ps), func(i int) bool {
+		if ps[i].first != a {
+			return ps[i].first >= a
+		}
+		return ps[i].second >= b
+	})
+	if i < len(ps) && ps[i].first == a && ps[i].second == b {
+		return ps[i].composite, true
+	}
+	return 0, false
+}
+
+// Compose returns the primary composite of the pair a, b: the character
+// whose canonical decomposition is a, b, when it is not excluded from
+// composition (UAX #15). Hangul syllables are not covered.
+func Compose(a, b rune) (rune, bool) { return searchPair(composePairs[:], a, b) }
+
+// ComposeHebrew returns the Hebrew presentation form (U+FB1D to U+FB4F)
+// whose canonical decomposition is a, b. These are excluded from
+// normalization's composition but shaping uses them when a font has them.
+func ComposeHebrew(a, b rune) (rune, bool) { return searchPair(hebrewPairs[:], a, b) }
