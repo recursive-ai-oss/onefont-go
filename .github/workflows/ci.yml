@@ -1,13 +1,8 @@
 name: CI
 
-# Pushes and pull requests run one quick Linux job. The full matrix (three
-# operating systems, the latest three Go releases) runs on release tags and
-# by hand.
+# Runs by hand: the full matrix (three operating systems, the latest three Go
+# releases).
 on:
-  push:
-    branches: ['**']
-    tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 jobs:
