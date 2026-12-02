@@ -1,8 +1,14 @@
 name: CI
 
+# Pushes and pull requests run one quick Linux job. The full matrix (three
+# operating systems, the latest three Go releases) runs on release tags and
+# by hand.
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -11,9 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
         # The latest three Go releases; "1.24" is the oldest the module supports.
-        go: ["1.24", oldstable, stable]
+        go: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '["1.24", "oldstable", "stable"]' || '["stable"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -45,6 +51,13 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: test -z "$(gofmt -l .)"
+
+      - name: purity (no unsafe, cgo, os/exec or net/http in library code; no requires)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ! git grep -nE '"unsafe"|import "C"|"os/exec"|"net/http"' -- ':!bench' ':!tools' ':!*_test.go'
+          ! grep -q '^require' go.mod
 
       - name: vet
         run: go vet ./...
