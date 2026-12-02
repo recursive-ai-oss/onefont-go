@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: test (go ${{ matrix.go }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The latest three Go releases; "1.24" is the oldest the module supports.
+        go: ["1.24", oldstable, stable]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+
+      - name: Fetch the Unicode conformance files
+        shell: bash
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/unicode-conformance"
+          mkdir -p "$d"
+          base=https://www.unicode.org/Public/17.0.0/ucd
+          while read -r sum path; do
+            curl -fsSL --retry 3 -o "$d/$(basename "$path")" "$base/$path"
+            echo "$sum  $d/$(basename "$path")" | sha256sum -c -
+          done <<'EOF'
+          888bdfc8090652272d1f859cdb00ae659e2dc6c26740be61ef1d03998a687620 BidiTest.txt
+          a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488 BidiCharacterTest.txt
+          e2d134d2c52919bace503ebb6a551c1855fe1a1faec18478c78fff254a1793ec auxiliary/GraphemeBreakTest.txt
+          e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752 auxiliary/LineBreakTest.txt
+          12cb47d028ded0c1cb8a28558f95479cbcd24559c46977015c82f3b50a1cc6e4 auxiliary/SentenceBreakTest.txt
+          1de23a75f37904abc7d206239ee8d34f8fdf0fb4ab32a7174dfbabbde25419b2 auxiliary/WordBreakTest.txt
+          EOF
+          echo "ONEFONT_CONFORMANCE_DIR=$d" >> "$GITHUB_ENV"
+
+      - name: gofmt
+        if: runner.os == 'Linux'
+        shell: bash
+        run: test -z "$(gofmt -l .)"
+
+      - name: vet
+        run: go vet ./...
+
+      - name: test
+        run: go test -race ./...
+
+      - name: generator (vet, tests, and the checked-in tables match the data)
+        if: runner.os == 'Linux'
+        working-directory: tools
+        run: |
+          go vet ./...
+          go run ./ucdgen -check -cache "$RUNNER_TEMP/ucd"
