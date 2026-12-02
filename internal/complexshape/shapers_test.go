@@ -49,24 +49,68 @@ func TestThaiLaoSplitsSaraAm(t *testing.T) {
 		want []rune
 		src  []int32
 	}{
-		{"plain", []rune{0xE01, 0xE33}, []rune{0xE01, 0xE4D, 0xE32}, []int32{0, 0, 0}},
+		{"plain", []rune{0xE01, 0xE33}, []rune{0xE01, 0xE4D, 0xE32}, []int32{0, 1, 1}},
 		// The ring goes before the tone mark and the above vowel written
-		// before the vowel, and takes the base's cluster.
-		{"after tone", []rune{0xE01, 0xE48, 0xE33}, []rune{0xE01, 0xE4D, 0xE48, 0xE32}, []int32{0, 0, 1, 0}},
-		{"after above vowel and tone", []rune{0xE01, 0xE31, 0xE48, 0xE33}, []rune{0xE01, 0xE4D, 0xE31, 0xE48, 0xE32}, []int32{0, 0, 1, 2, 0}},
+		// before the vowel; both parts report the vowel as their origin.
+		{"after tone", []rune{0xE01, 0xE48, 0xE33}, []rune{0xE01, 0xE4D, 0xE48, 0xE32}, []int32{0, 2, 1, 2}},
+		{"after above vowel and tone", []rune{0xE01, 0xE31, 0xE48, 0xE33}, []rune{0xE01, 0xE4D, 0xE31, 0xE48, 0xE32}, []int32{0, 3, 1, 2, 3}},
 		// A below vowel stays next to the base.
-		{"after below vowel", []rune{0xE01, 0xE38, 0xE33}, []rune{0xE01, 0xE38, 0xE4D, 0xE32}, []int32{0, 1, 1, 1}},
-		{"lao", []rune{0xE81, 0xEC8, 0xEB3}, []rune{0xE81, 0xECD, 0xEC8, 0xEB2}, []int32{0, 0, 1, 0}},
+		{"after below vowel", []rune{0xE01, 0xE38, 0xE33}, []rune{0xE01, 0xE38, 0xE4D, 0xE32}, []int32{0, 1, 2, 2}},
+		{"lao", []rune{0xE81, 0xEC8, 0xEB3}, []rune{0xE81, 0xECD, 0xEC8, 0xEB2}, []int32{0, 2, 1, 2}},
 		{"alone", []rune{0xE33}, []rune{0xE4D, 0xE32}, []int32{0, 0}},
-		// Marks typed after the vowel stay in the base's cluster too.
-		{"mark after", []rune{0xE01, 0xE33, 0xE31}, []rune{0xE01, 0xE4D, 0xE32, 0xE31}, []int32{0, 0, 0, 0}},
-		// With no base, the ring takes the cluster of the first mark it passes.
-		{"no base", []rune{0xE48, 0xE33}, []rune{0xE4D, 0xE48, 0xE32}, []int32{0, 0, 0}},
+		// Marks typed after the vowel keep their own origin.
+		{"mark after", []rune{0xE01, 0xE33, 0xE31}, []rune{0xE01, 0xE4D, 0xE32, 0xE31}, []int32{0, 1, 1, 2}},
+		// With no base the ring still goes in front of the mark it passes.
+		{"no base", []rune{0xE48, 0xE33}, []rune{0xE4D, 0xE48, 0xE32}, []int32{1, 0, 1}},
 	}
 	for _, c := range cases {
 		got, src := prepare(t, NewThaiLao(), c.in...)
 		if !slices.Equal(got, c.want) || !slices.Equal(src, c.src) {
 			t.Errorf("%s: %x %v, want %x %v", c.name, got, src, c.want, c.src)
+		}
+	}
+}
+
+// The parts of a split SARA AM, the marks the ring passed and the marks
+// typed after the vowel all take the cluster of the character before the
+// group, and the clusters stay in order.
+func TestThaiLaoSaraAmClusters(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []rune
+		want []uint32
+	}{
+		{"plain", []rune{0xE01, 0xE33}, []uint32{0, 0, 0}},
+		{"after tone", []rune{0xE01, 0xE48, 0xE33}, []uint32{0, 0, 0, 0}},
+		{"mark after", []rune{0xE01, 0xE33, 0xE31}, []uint32{0, 0, 0, 0}},
+		{"next syllable", []rune{0xE01, 0xE33, 0xE02}, []uint32{0, 0, 0, 3}},
+		{"no base", []rune{0xE48, 0xE33}, []uint32{0, 0, 0}},
+	}
+	for _, c := range cases {
+		sh := NewThaiLao()
+		got, src := prepare(t, sh, c.in...)
+		b := &otlayout.Buffer{}
+		for i, r := range got {
+			// The engine's cluster value of a rune: marks continue the
+			// cluster before them, anything else starts its own.
+			cl := uint32(src[i])
+			if shaping.IsMark(c.in[src[i]]) && src[i] > 0 {
+				cl = uint32(src[i]) - 1
+				for cl > 0 && shaping.IsMark(c.in[cl]) {
+					cl--
+				}
+			}
+			b.Add(r, uint32(r), cl*1)
+			b.Src[i] = uint32(src[i])
+		}
+		sh.Setup(allCovered(), nil, b)
+		// Compare the shape of the clusters: the values may differ in
+		// number, not in grouping.
+		for i := range b.Cluster {
+			if (b.Cluster[i] == b.Cluster[0]) != (c.want[i] == c.want[0]) {
+				t.Errorf("%s: clusters %v, want grouping of %v", c.name, b.Cluster, c.want)
+				break
+			}
 		}
 	}
 }

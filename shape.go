@@ -70,6 +70,8 @@ func ParseFeature(s string) (Feature, error) {
 type shapeParams struct {
 	dir      Direction
 	script   string
+	carried  string
+	origins  bool
 	language string
 	features []Feature
 }
@@ -83,9 +85,26 @@ func WithDirection(d Direction) ShapeOption { return func(p *shapeParams) { p.di
 
 // WithScript sets the script by its ISO 15924 code ("Latn", "Arab", "Hebr";
 // case does not matter). The default, and the result of an unknown code, is
-// the script of the first character that has one (not Common or Inherited).
-// A run is shaped as one script; split mixed text first.
+// the script of the first character that has one (not Common or Inherited),
+// or the one [WithDefaultScript] names when no character has one. A given
+// code forces the script: the text need not agree with it, so Arabic letters
+// shaped as "Latn" get no joining forms. A run is shaped as one script; split
+// mixed text first, or use [Shaper.ShapeRuns].
 func WithScript(code string) ShapeOption { return func(p *shapeParams) { p.script = code } }
+
+// WithDefaultScript sets the script, by its ISO 15924 code, that a run is
+// shaped as when none of its characters has a script of its own (digits,
+// spaces and punctuation have none). It is the script a paragraph layout
+// carries from the run before. [WithScript] takes precedence: it fixes the
+// script whatever the text holds. An unknown code is ignored, so a run
+// without a script of its own is then shaped by the default shaper. See
+// [Shaper.ShapeRuns], which carries the script along by itself.
+func WithDefaultScript(code string) ShapeOption { return func(p *shapeParams) { p.carried = code } }
+
+// WithOrigins asks for [Run.Origins]: for every glyph, the byte offset of the
+// character it was made from. It costs one more slice per run, so it is off by
+// default.
+func WithOrigins() ShapeOption { return func(p *shapeParams) { p.origins = true } }
 
 // WithLanguage sets the language as a BCP 47 tag ("tr", "zh-Hant", "sr-Cyrl").
 // It selects the font's language system for the lookups and so language
@@ -120,7 +139,8 @@ type GlyphInfo struct {
 // cluster is the byte offset of the first character it stands for; the
 // glyphs one character splits into share its cluster; a ligature has the
 // cluster of its first component; a combining mark, or a zero width joiner,
-// has the cluster of the character before it. Clusters never increase from
+// has the cluster of the character before it, and so has the second letter of
+// a flag (a pair of regional indicators). Clusters never increase from
 // left to right in a right-to-left run and never decrease in a left-to-right
 // run.
 type Run struct {
@@ -134,8 +154,20 @@ type Run struct {
 	// Direction is the direction the run was shaped in, DirectionLTR or
 	// DirectionRTL, never DirectionAuto.
 	Direction Direction
-	// Script is the ISO 15924 code of the script the run was shaped as.
+	// Script is the ISO 15924 code of the script the run was shaped as. "Zyyy"
+	// (Common) means the run had no script: none was given, no character of
+	// the text has one, and no default script applied.
 	Script string
+
+	// Origins holds, for every glyph, the byte offset in the text of the
+	// character it was made from, when the call had [WithOrigins]; otherwise
+	// it is empty. A glyph that stands for one character has that character
+	// (a vowel sign split in two has it twice), a ligature the first character
+	// it replaced, and a glyph the shaper moved (a vowel sign drawn before its
+	// consonant, a reph drawn after its base) the character it came from, not
+	// the one whose cluster it joined. Clusters, by contrast, are the
+	// grapheme-level values described above.
+	Origins []int
 }
 
 // Len returns the number of glyphs.
@@ -170,6 +202,7 @@ func (r *Run) reset() {
 	r.Glyphs, r.Clusters = r.Glyphs[:0], r.Clusters[:0]
 	r.AdvanceX, r.AdvanceY = r.AdvanceX[:0], r.AdvanceY[:0]
 	r.OffsetX, r.OffsetY = r.OffsetX[:0], r.OffsetY[:0]
+	r.Origins = r.Origins[:0]
 }
 
 var shaperPool = sync.Pool{New: func() any { return NewShaper() }}

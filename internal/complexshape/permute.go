@@ -25,13 +25,14 @@ func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) bool {
 	n := len(res)
 	g := &p.perm
 	g.ID, g.Cluster, g.Mask, g.Props = g.ID[:0], g.Cluster[:0], g.Mask[:0], g.Props[:0]
-	g.Cp, g.Syllable, g.LigID, g.LigComp = g.Cp[:0], g.Syllable[:0], g.LigID[:0], g.LigComp[:0]
+	g.Cp, g.Src, g.Syllable, g.LigID, g.LigComp = g.Cp[:0], g.Src[:0], g.Syllable[:0], g.LigID[:0], g.LigComp[:0]
 	for _, i := range res {
 		g.ID = append(g.ID, b.ID[i])
 		g.Cluster = append(g.Cluster, b.Cluster[i])
 		g.Mask = append(g.Mask, b.Mask[i])
 		g.Props = append(g.Props, b.Props[i])
 		g.Cp = append(g.Cp, b.Cp[i])
+		g.Src = append(g.Src, b.Src[i])
 		g.Syllable = append(g.Syllable, b.Syllable[i])
 		g.LigID = append(g.LigID, b.LigID[i])
 		g.LigComp = append(g.LigComp, b.LigComp[i])
@@ -41,6 +42,7 @@ func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) bool {
 	copy(b.Mask[s:s+n], g.Mask)
 	copy(b.Props[s:s+n], g.Props)
 	copy(b.Cp[s:s+n], g.Cp)
+	copy(b.Src[s:s+n], g.Src)
 	copy(b.Syllable[s:s+n], g.Syllable)
 	copy(b.LigID[s:s+n], g.LigID)
 	copy(b.LigComp[s:s+n], g.LigComp)

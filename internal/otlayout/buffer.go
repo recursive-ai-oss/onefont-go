@@ -17,6 +17,7 @@ type Glyphs struct {
 	Mask     []uint32 // feature mask bits the glyph takes part in
 	Props    []uint32 // Prop* bits and the mark attachment class
 	Cp       []uint32 // the character the glyph came from, for shapers
+	Src      []uint32 // index of the character in the text given to the engine that the glyph stands for
 	Syllable []uint8  // syllable number set by a shaper; 0 means none
 	LigID    []uint16 // ligature the glyph or mark belongs to; 0 means none
 	LigComp  []uint8  // for a mark: component it follows; for a ligature: its component count
@@ -31,6 +32,7 @@ func (g *Glyphs) truncate(n int) {
 	g.Mask = g.Mask[:n]
 	g.Props = g.Props[:n]
 	g.Cp = g.Cp[:n]
+	g.Src = g.Src[:n]
 	g.Syllable = g.Syllable[:n]
 	g.LigID = g.LigID[:n]
 	g.LigComp = g.LigComp[:n]
@@ -43,6 +45,7 @@ func (g *Glyphs) push(src *Glyphs, i int) {
 	g.Mask = append(g.Mask, src.Mask[i])
 	g.Props = append(g.Props, src.Props[i])
 	g.Cp = append(g.Cp, src.Cp[i])
+	g.Src = append(g.Src, src.Src[i])
 	g.Syllable = append(g.Syllable, src.Syllable[i])
 	g.LigID = append(g.LigID, src.LigID[i])
 	g.LigComp = append(g.LigComp, src.LigComp[i])
@@ -55,6 +58,7 @@ func (g *Glyphs) set(i int, src *Glyphs, j int) {
 	g.Mask[i] = src.Mask[j]
 	g.Props[i] = src.Props[j]
 	g.Cp[i] = src.Cp[j]
+	g.Src[i] = src.Src[j]
 	g.Syllable[i] = src.Syllable[j]
 	g.LigID[i] = src.LigID[j]
 	g.LigComp[i] = src.LigComp[j]
@@ -69,6 +73,7 @@ func (g *Glyphs) openGap(at, k int) {
 		g.Mask = append(g.Mask, 0)
 		g.Props = append(g.Props, 0)
 		g.Cp = append(g.Cp, 0)
+		g.Src = append(g.Src, 0)
 		g.Syllable = append(g.Syllable, 0)
 		g.LigID = append(g.LigID, 0)
 		g.LigComp = append(g.LigComp, 0)
@@ -78,6 +83,7 @@ func (g *Glyphs) openGap(at, k int) {
 	copy(g.Mask[at+k:], g.Mask[at:n])
 	copy(g.Props[at+k:], g.Props[at:n])
 	copy(g.Cp[at+k:], g.Cp[at:n])
+	copy(g.Src[at+k:], g.Src[at:n])
 	copy(g.Syllable[at+k:], g.Syllable[at:n])
 	copy(g.LigID[at+k:], g.LigID[at:n])
 	copy(g.LigComp[at+k:], g.LigComp[at:n])
@@ -140,6 +146,7 @@ func (b *Buffer) Add(cp rune, gid uint32, cluster uint32) {
 	b.Mask = append(b.Mask, 0)
 	b.Props = append(b.Props, 0)
 	b.Cp = append(b.Cp, uint32(cp))
+	b.Src = append(b.Src, uint32(len(b.Src)))
 	b.Syllable = append(b.Syllable, 0)
 	b.LigID = append(b.LigID, 0)
 	b.LigComp = append(b.LigComp, 0)
@@ -202,6 +209,7 @@ func (b *Buffer) Reverse() {
 		b.Mask[i], b.Mask[j] = b.Mask[j], b.Mask[i]
 		b.Props[i], b.Props[j] = b.Props[j], b.Props[i]
 		b.Cp[i], b.Cp[j] = b.Cp[j], b.Cp[i]
+		b.Src[i], b.Src[j] = b.Src[j], b.Src[i]
 		b.Syllable[i], b.Syllable[j] = b.Syllable[j], b.Syllable[i]
 		b.LigID[i], b.LigID[j] = b.LigID[j], b.LigID[i]
 		b.LigComp[i], b.LigComp[j] = b.LigComp[j], b.LigComp[i]
