@@ -79,3 +79,52 @@ func BenchmarkOutline(b *testing.B) {
 		})
 	}
 }
+
+func varFonts() map[string][]byte {
+	fonts := map[string][]byte{"synthetic-gvar": fonttest.VariableTrueType(true), "synthetic-cff2": fonttest.CFF2()}
+	if dir := os.Getenv("ONEFONT_KIT_DIR"); dir != "" {
+		for name, file := range map[string]string{"noto-gvar": "NotoSans-Variable-Subset.ttf", "noto-cjk-cff2": "NotoSansCJK-Variable-Subset.otf"} {
+			if data, err := os.ReadFile(filepath.Join(dir, "fonts", file)); err == nil {
+				fonts[name] = data
+			}
+		}
+	}
+	return fonts
+}
+
+// BenchmarkInstance measures creating an instance of an already loaded face.
+func BenchmarkInstance(b *testing.B) {
+	for name, data := range varFonts() {
+		f := mustParse(b, data)
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := f.Instance(Variation{MakeTag("wght"), 650}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkInstanceOutline draws one glyph at a non-default instance.
+func BenchmarkInstanceOutline(b *testing.B) {
+	for name, data := range varFonts() {
+		f := mustParse(b, data)
+		in := mustInstance(b, f, Variation{MakeTag("wght"), 700})
+		g := f.GlyphIndex('A')
+		defPath, _ := f.GlyphPath(g)
+		varPath, err := in.GlyphPath(g)
+		if err != nil || len(varPath.Segments) == 0 || len(varPath.Segments) != len(defPath.Segments) {
+			b.Fatalf("%s: %v, %d vs %d segments", name, err, len(varPath.Segments), len(defPath.Segments))
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := in.Outline(g, discard{}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

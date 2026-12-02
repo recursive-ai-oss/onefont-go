@@ -59,7 +59,7 @@ const (
 	OutlineNone     OutlineFormat = iota // no glyf, CFF or CFF2 table
 	OutlineTrueType                      // glyf and loca: quadratic curves
 	OutlineCFF                           // CFF table: cubic curves
-	OutlineCFF2                          // CFF2 table; recognised but not readable yet
+	OutlineCFF2                          // CFF2 table: cubic curves, variable
 )
 
 // String names the format as "none", "truetype", "cff" or "cff2".
@@ -105,6 +105,8 @@ type Face struct {
 
 	cmap cmapTable
 	kern []kernSubtable
+
+	varOnce varState
 
 	cffOnce sync.Once
 	cff     *cffFont

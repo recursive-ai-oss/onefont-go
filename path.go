@@ -106,19 +106,27 @@ func (p *Path) All() iter.Seq[Segment] {
 // Errors wrap ErrGlyphID (g is not below NumGlyphs), ErrInvalidFont (damaged
 // glyph data, or a limit exceeded: composite depth 32, 4096 components, a
 // charstring of more than 256 thousand operators or deeper than 16
-// subroutines) or ErrUnsupportedFormat (CFF2 outlines, or a face with no
-// outlines).
-func (f *Face) Outline(g GlyphID, sink PathSink) error {
+// subroutines) or ErrUnsupportedFormat (a face with no outlines).
+func (f *Face) Outline(g GlyphID, sink PathSink) error { return f.outline(g, sink, nil) }
+
+// outline draws glyph g at an instance, or at the default design when in is nil.
+func (f *Face) outline(g GlyphID, sink PathSink, in *Instance) error {
 	if int(g) >= f.numGlyphs {
 		return &FontError{Kind: ErrGlyphID, Detail: "glyph id is not below maxp.numGlyphs"}
 	}
+	var coords []int16
+	if in != nil {
+		coords = in.coords
+	}
 	switch f.format {
 	case OutlineTrueType:
-		return f.outlineGlyf(g, sink)
-	case OutlineCFF:
-		return f.outlineCFF(g, sink)
-	case OutlineCFF2:
-		return unsupported("CFF2", "CFF2 outlines are not read yet")
+		var vc *varCtx
+		if in != nil && in.vt.gvar != nil {
+			vc = &varCtx{in.vt.gvar, coords}
+		}
+		return f.outlineGlyf(g, sink, vc)
+	case OutlineCFF, OutlineCFF2:
+		return f.outlineCFF(g, sink, coords)
 	}
 	return unsupported("", "face has no outline table")
 }
@@ -138,6 +146,13 @@ type outlineScratch struct {
 	ends   []int
 	stack  []glyfFrame
 	cs     charstring
+
+	// gvar working memory: point deltas of the glyph being drawn, one tuple's
+	// decoded deltas, and the per-tuple state of untouched-point inference.
+	dx, dy, tdx, tdy, fx, fy []float32
+	touched                  []bool
+	ptsShared, ptsPriv       []int32
+	comp                     []float32 // component offset deltas of the open composites, x then y per component
 }
 
 func (f *Face) getScratch() *outlineScratch {

@@ -1,6 +1,10 @@
 package onefont
 
-import "math"
+import (
+	"math"
+
+	"recursiveai.org/go/onefont/internal/varstore"
+)
 
 // cffIndex is a CFF INDEX (Adobe TN #5176, "INDEX Data"): a count, an offset
 // size, count+1 offsets, then the objects.
@@ -13,22 +17,29 @@ type cffIndex struct {
 }
 
 // parseIndex reads an INDEX at off and returns it with the offset just past it.
-func parseIndex(data []byte, off int) (cffIndex, int, error) {
-	if !have(data, off, 2) {
+func parseIndex(data []byte, off int) (cffIndex, int, error) { return parseIndexN(data, off, 2) }
+
+// parseIndexN reads an INDEX whose count is countSize bytes: 2 in CFF, 4 in
+// CFF2 (TN #5177 CFF2 "INDEX Data").
+func parseIndexN(data []byte, off, countSize int) (cffIndex, int, error) {
+	if !have(data, off, countSize) {
 		return cffIndex{}, 0, invalid("CFF", "INDEX outside the table")
 	}
 	count := u16(data, off)
-	if count == 0 {
-		return cffIndex{data: data}, off + 2, nil
+	if countSize == 4 {
+		count = u32(data, off)
 	}
-	if !have(data, off, 3) {
+	if count == 0 {
+		return cffIndex{data: data}, off + countSize, nil
+	}
+	if !have(data, off, countSize+1) {
 		return cffIndex{}, 0, invalid("CFF", "INDEX outside the table")
 	}
-	osz := u8(data, off+2)
+	osz := u8(data, off+countSize)
 	if osz < 1 || osz > 4 {
 		return cffIndex{}, 0, invalid("CFF", "INDEX offset size outside 1 to 4")
 	}
-	offs := off + 3
+	offs := off + countSize + 1
 	if !have(data, offs, (count+1)*osz) {
 		return cffIndex{}, 0, invalid("CFF", "INDEX offsets outside the table")
 	}
@@ -63,7 +74,8 @@ func (ix *cffIndex) get(i int) ([]byte, bool) {
 
 // cffPrivate holds what a charstring needs from a Private DICT.
 type cffPrivate struct {
-	subrs cffIndex
+	subrs   cffIndex
+	vsindex int // CFF2: the item variation data subtable the charstrings start with
 }
 
 // cffFont is the parsed header structure of a CFF table.
@@ -73,6 +85,8 @@ type cffFont struct {
 	charstrings cffIndex
 	privs       []cffPrivate // one for a name-keyed font, one per FD for CID-keyed
 	fdSelect    []byte       // nil for a name-keyed font
+	cff2        bool
+	store       *varstore.Store // CFF2 variation store, or nil
 }
 
 // DICT operators (TN #5176, "DICT Data"); two-byte operators are 1200 + b1.
@@ -80,6 +94,8 @@ const (
 	dictCharStrings = 17
 	dictPrivate     = 18
 	dictSubrs       = 19
+	dictVsindex     = 22
+	dictVStore      = 24
 	dictROS         = 1230
 	dictFDArray     = 1236
 	dictFDSelect    = 1237
@@ -88,13 +104,13 @@ const (
 // walkDict calls fn for each operator with its operands. Operand stacks are
 // limited to 48 entries as the specification says.
 func walkDict(b []byte, fn func(op int, args []float64)) error {
-	var args [48]float64
+	var args [513]float64 // CFF2 allows 513 operands; CFF 48
 	n := 0
 	for i := 0; i < len(b); {
 		c := int(b[i])
 		i++
 		switch {
-		case c <= 21:
+		case c <= 24:
 			op := c
 			if c == 12 {
 				if i >= len(b) {
@@ -237,22 +253,28 @@ func parseSimpleFloat(s []byte) float64 {
 }
 
 // parsePrivate reads a Private DICT's local subroutine INDEX.
-func parsePrivate(data []byte, size, off int) (cffPrivate, error) {
+func parsePrivate(data []byte, size, off, countSize int) (cffPrivate, error) {
 	if size < 0 || !have(data, off, size) {
 		return cffPrivate{}, invalid("CFF", "Private DICT outside the table")
 	}
-	subrs := -1
+	subrs, vsindex := -1, 0
 	err := walkDict(data[off:off+size], func(op int, a []float64) {
-		if op == dictSubrs && len(a) > 0 {
+		if len(a) == 0 {
+			return
+		}
+		switch op {
+		case dictSubrs:
 			subrs = int(a[len(a)-1])
+		case dictVsindex:
+			vsindex = int(a[len(a)-1])
 		}
 	})
 	if err != nil {
 		return cffPrivate{}, err
 	}
-	var p cffPrivate
+	p := cffPrivate{vsindex: max(vsindex, 0)}
 	if subrs > 0 { // offset is relative to the start of the Private DICT
-		ix, _, err := parseIndex(data, off+subrs)
+		ix, _, err := parseIndexN(data, off+subrs, countSize)
 		if err != nil {
 			return cffPrivate{}, err
 		}
@@ -263,12 +285,13 @@ func parsePrivate(data []byte, size, off int) (cffPrivate, error) {
 
 type cffTop struct {
 	charStrings, fdArray, fdSelect int
+	vstore                         int
 	privSize, privOff              int
 	cid                            bool
 }
 
 func readTopDict(b []byte) (cffTop, error) {
-	t := cffTop{charStrings: -1, fdArray: -1, fdSelect: -1, privSize: -1}
+	t := cffTop{charStrings: -1, fdArray: -1, fdSelect: -1, vstore: -1, privSize: -1}
 	err := walkDict(b, func(op int, a []float64) {
 		last := func() int {
 			if len(a) == 0 || a[len(a)-1] < 0 || a[len(a)-1] > 1<<30 {
@@ -283,6 +306,8 @@ func readTopDict(b []byte) (cffTop, error) {
 			t.fdArray = last()
 		case dictFDSelect:
 			t.fdSelect = last()
+		case dictVStore:
+			t.vstore = last()
 		case dictROS:
 			t.cid = true
 		case dictPrivate:
@@ -296,7 +321,13 @@ func readTopDict(b []byte) (cffTop, error) {
 
 // loadCFF parses the table's INDEXes and DICTs once per Face.
 func (f *Face) loadCFF() (*cffFont, error) {
-	f.cffOnce.Do(func() { f.cff, f.cffErr = parseCFF(f.cffData) })
+	f.cffOnce.Do(func() {
+		if f.format == OutlineCFF2 {
+			f.cff, f.cffErr = parseCFF2(f.cff2Data)
+		} else {
+			f.cff, f.cffErr = parseCFF(f.cffData)
+		}
+	})
 	return f.cff, f.cffErr
 }
 
@@ -351,7 +382,7 @@ func parseCFF(d []byte) (*cffFont, error) {
 			}
 			var p cffPrivate
 			if ft.privSize >= 0 {
-				if p, err = parsePrivate(d, ft.privSize, ft.privOff); err != nil {
+				if p, err = parsePrivate(d, ft.privSize, ft.privOff, 2); err != nil {
 					return nil, err
 				}
 			}
@@ -367,7 +398,7 @@ func parseCFF(d []byte) (*cffFont, error) {
 	} else {
 		var p cffPrivate
 		if top.privSize >= 0 {
-			if p, err = parsePrivate(d, top.privSize, top.privOff); err != nil {
+			if p, err = parsePrivate(d, top.privSize, top.privOff, 2); err != nil {
 				return nil, err
 			}
 		}
@@ -405,11 +436,28 @@ func (c *cffFont) fdFor(gid int) (int, bool) {
 		if lo > 0 && gid < u16(s, 3+3*n) {
 			return u8(s, 3+3*(lo-1)+2), true
 		}
+	case 4: // CFF2: 32-bit range count, first glyph and 16-bit fd per range
+		n := u32(s, 1)
+		if !have(s, 5, 6*n+4) {
+			return 0, false
+		}
+		lo, hi := 0, n
+		for lo < hi {
+			m := int(uint(lo+hi) >> 1)
+			if u32(s, 5+6*m) <= gid {
+				lo = m + 1
+			} else {
+				hi = m
+			}
+		}
+		if lo > 0 && gid < u32(s, 5+6*n) {
+			return u16(s, 5+6*(lo-1)+4), true
+		}
 	}
 	return 0, false
 }
 
-func (f *Face) outlineCFF(g GlyphID, sink PathSink) error {
+func (f *Face) outlineCFF(g GlyphID, sink PathSink, coords []int16) error {
 	c, err := f.loadCFF()
 	if err != nil {
 		return err
@@ -425,6 +473,81 @@ func (f *Face) outlineCFF(g GlyphID, sink PathSink) error {
 	s := f.getScratch()
 	defer f.putScratch(s)
 	cs := &s.cs
-	*cs = charstring{font: c, local: &c.privs[fd].subrs, sink: sink}
+	if err := cs.reset(c, &c.privs[fd], sink, coords); err != nil {
+		return err
+	}
 	return cs.run(code)
+}
+
+// parseCFF2 reads a CFF2 table's header, Top DICT, global subroutines,
+// CharStrings, FDArray, FDSelect and variation store (CFF2 "Organization of
+// a CFF2 font file").
+func parseCFF2(d []byte) (*cffFont, error) {
+	if len(d) < 5 || u8(d, 0) != 2 {
+		return nil, invalid("CFF2", "header missing or major version is not 2")
+	}
+	hdr, topLen := u8(d, 2), u16(d, 3)
+	if hdr < 5 || !have(d, hdr, topLen) {
+		return nil, invalid("CFF2", "Top DICT outside the table")
+	}
+	top, err := readTopDict(d[hdr : hdr+topLen])
+	if err != nil {
+		return nil, err
+	}
+	c := &cffFont{data: d, cff2: true}
+	if c.gsubrs, _, err = parseIndexN(d, hdr+topLen, 4); err != nil {
+		return nil, err
+	}
+	if top.charStrings < 0 {
+		return nil, invalid("CFF2", "Top DICT has no CharStrings")
+	}
+	if c.charstrings, _, err = parseIndexN(d, top.charStrings, 4); err != nil {
+		return nil, err
+	}
+	if top.vstore >= 0 {
+		if !have(d, top.vstore, 2) || !have(d, top.vstore+2, u16(d, top.vstore)) {
+			return nil, invalid("CFF2", "variation store outside the table")
+		}
+		if c.store, err = varstore.Parse(d[top.vstore+2 : top.vstore+2+u16(d, top.vstore)]); err != nil {
+			return nil, invalid("CFF2", "damaged variation store")
+		}
+	}
+	if top.fdArray < 0 {
+		c.privs = []cffPrivate{{}}
+		return c, nil
+	}
+	fdIx, _, err := parseIndexN(d, top.fdArray, 4)
+	if err != nil {
+		return nil, err
+	}
+	if fdIx.count > 256 {
+		return nil, invalid("CFF2", "more than 256 Font DICTs")
+	}
+	for i := range fdIx.count {
+		fd, ok := fdIx.get(i)
+		if !ok {
+			return nil, invalid("CFF2", "Font DICT outside the FDArray")
+		}
+		ft, err := readTopDict(fd)
+		if err != nil {
+			return nil, err
+		}
+		var p cffPrivate
+		if ft.privSize >= 0 {
+			if p, err = parsePrivate(d, ft.privSize, ft.privOff, 4); err != nil {
+				return nil, err
+			}
+		}
+		c.privs = append(c.privs, p)
+	}
+	if len(c.privs) == 0 {
+		c.privs = []cffPrivate{{}}
+	}
+	if top.fdSelect >= 0 {
+		if top.fdSelect >= len(d) {
+			return nil, invalid("CFF2", "FDSelect outside the table")
+		}
+		c.fdSelect = d[top.fdSelect:]
+	}
+	return c, nil
 }

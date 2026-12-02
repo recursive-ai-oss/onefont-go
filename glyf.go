@@ -16,6 +16,8 @@ type glyfFrame struct {
 	more   bool // the last component read had MORE_COMPONENTS
 	done   bool // simple or empty glyph, or all components read
 	basePt int  // index of this glyph's first point in the shared arrays
+	ci     int  // index of the next component, for gvar's per-component deltas
+	dOff   int  // start of this composite's deltas in the scratch's comp slice
 
 	// The component being built in the child frame above this one.
 	flags          int
@@ -34,6 +36,13 @@ const (
 	compHave2x2        = 0x0080
 	compScaledOffset   = 0x0800
 )
+
+// varCtx carries a TrueType instance's gvar table and coordinates down the
+// composite stack; nil means the default design.
+type varCtx struct {
+	gv     *gvarTable
+	coords []int16
+}
 
 // glyphData returns the glyf bytes of a glyph through loca; empty for a glyph
 // with no outline.
@@ -59,11 +68,11 @@ func (f *Face) glyphData(gid int) ([]byte, error) {
 	return f.glyf[start:end:end], nil
 }
 
-func (f *Face) outlineGlyf(g GlyphID, sink PathSink) error {
+func (f *Face) outlineGlyf(g GlyphID, sink PathSink, vc *varCtx) error {
 	s := f.getScratch()
 	defer f.putScratch(s)
-	s.xs, s.ys, s.fl, s.ends, s.stack = s.xs[:0], s.ys[:0], s.fl[:0], s.ends[:0], s.stack[:0]
-	if err := f.loadGlyf(s, int(g)); err != nil {
+	s.xs, s.ys, s.fl, s.ends, s.stack, s.comp = s.xs[:0], s.ys[:0], s.fl[:0], s.ends[:0], s.stack[:0], s.comp[:0]
+	if err := f.loadGlyf(s, int(g), vc); err != nil {
 		return err
 	}
 	start := 0
@@ -76,8 +85,8 @@ func (f *Face) outlineGlyf(g GlyphID, sink PathSink) error {
 
 // loadGlyf collects the points and contour ends of glyph gid, with composites
 // resolved, using an explicit stack so nesting never recurses.
-func (f *Face) loadGlyf(s *outlineScratch, gid int) error {
-	if err := f.pushGlyph(s, gid); err != nil {
+func (f *Face) loadGlyf(s *outlineScratch, gid int, vc *varCtx) error {
+	if err := f.pushGlyph(s, gid, vc); err != nil {
 		return err
 	}
 	components := 0
@@ -87,6 +96,9 @@ func (f *Face) loadGlyf(s *outlineScratch, gid int) error {
 		if fr.done {
 			child := *fr
 			s.stack = s.stack[:top]
+			if child.dOff <= len(s.comp) {
+				s.comp = s.comp[:child.dOff]
+			}
 			if top > 0 {
 				mergeComponent(s, &s.stack[top-1], child.basePt)
 			}
@@ -152,11 +164,17 @@ func (f *Face) loadGlyf(s *outlineScratch, gid int) error {
 		}
 		fr.pos, fr.more, fr.flags = p, flags&compMoreComponents != 0, flags
 		fr.dx, fr.dy, fr.matchP, fr.matchC = float32(a1), float32(a2), a1, a2
+		if vc != nil && flags&compArgsAreXY != 0 && fr.dOff+2*fr.ci+1 < len(s.comp) {
+			// gvar moves a component by treating its offset as a point.
+			fr.dx += s.comp[fr.dOff+2*fr.ci]
+			fr.dy += s.comp[fr.dOff+2*fr.ci+1]
+		}
+		fr.ci++
 		components++
 		if components > maxComponents {
 			return invalid("glyf", "too many components in one glyph")
 		}
-		if err := f.pushGlyph(s, child); err != nil {
+		if err := f.pushGlyph(s, child, vc); err != nil {
 			return err
 		}
 	}
@@ -194,7 +212,7 @@ func mergeComponent(s *outlineScratch, parent *glyfFrame, cb int) {
 }
 
 // pushGlyph pushes glyph gid's frame, reading a simple glyph's points at once.
-func (f *Face) pushGlyph(s *outlineScratch, gid int) error {
+func (f *Face) pushGlyph(s *outlineScratch, gid int, vc *varCtx) error {
 	if len(s.stack) >= maxCompositeDepth {
 		return invalid("glyf", "composite glyphs nest too deeply")
 	}
@@ -210,18 +228,41 @@ func (f *Face) pushGlyph(s *outlineScratch, gid int) error {
 	if err != nil {
 		return err
 	}
-	fr := glyfFrame{gid: gid, data: data, basePt: len(s.xs), done: true}
+	fr := glyfFrame{gid: gid, data: data, basePt: len(s.xs), done: true, dOff: len(s.comp)}
 	if len(data) > 0 {
 		if len(data) < 10 {
 			return invalid("glyf", "glyph header outside the glyph")
 		}
 		switch nc := i16(data, 0); {
 		case nc >= 0:
+			endBase := len(s.ends)
 			if err := readSimple(s, data, nc); err != nil {
 				return err
 			}
+			if vc != nil {
+				n := len(s.xs) - fr.basePt
+				if err := vc.gv.glyphDeltas(s, gid, n+4, vc.coords, s.ends[endBase:], fr.basePt); err != nil {
+					return err
+				}
+				for i := range n {
+					s.xs[fr.basePt+i] += s.dx[i]
+					s.ys[fr.basePt+i] += s.dy[i]
+				}
+			}
 		case nc == -1:
 			fr.done, fr.more, fr.pos = false, true, 10
+			if vc != nil {
+				n, err := countComponents(data)
+				if err != nil {
+					return err
+				}
+				if err := vc.gv.glyphDeltas(s, gid, n+4, vc.coords, nil, 0); err != nil {
+					return err
+				}
+				for i := range n {
+					s.comp = append(s.comp, s.dx[i], s.dy[i])
+				}
+			}
 		default:
 			return invalid("glyf", "numberOfContours below -1")
 		}
