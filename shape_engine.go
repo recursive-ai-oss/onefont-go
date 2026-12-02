@@ -320,7 +320,16 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 	}
 	pb := otlayout.NewPlanBuilder(gsub, gpos, gdef, e.ctx.ScriptTags, e.ctx.LangTags)
 	c := e.ctx
-	s.shaper(shaperKindOf(script)).Features(pb, &c)
+	sh := s.shaper(shaperKindOf(script))
+	sh.Features(pb, &c)
+	// The instance's design position selects FeatureVariations records and
+	// scales the deltas of positioning values and anchors.
+	pb.SetCoords(coords)
+	// Marks lose their advance before attachments are resolved, so several
+	// marks on one base all land on it.
+	if sh.Behavior()&shaping.KeepMarkAdvances == 0 {
+		pb.SetZeroMarkAdvances(otlayout.ZeroMarksLate)
+	}
 	e.plan = pb.Build(e.features)
 	e.kernless = !otlayout.HasFeature(gpos, otlayout.TagOf("kern"), e.ctx.ScriptTags, e.ctx.LangTags)
 	for _, f := range e.features {

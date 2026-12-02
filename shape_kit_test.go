@@ -70,15 +70,15 @@ func (c *kitShapeCase) runes(dir string) ([]rune, error) {
 // glyph runs (IDs, clusters as code point indices, advances, offsets) with
 // HarfBuzz's recorded output. ONEFONT_KIT names a kit checkout;
 // ONEFONT_KIT_GROUPS (comma separated) narrows the groups. It fails on any
-// miss in the groups latin, cjk and hebrew, and reports the others. ONEFONT_KIT_VERBOSE logs every miss.
+// miss in the groups latin, cjk, hebrew, arabic, mixed, variable and
+// variable-cff2, and reports the others. ONEFONT_KIT_VERBOSE logs every miss.
 func TestKitShape(t *testing.T) {
 	root := os.Getenv("ONEFONT_KIT")
 	if root == "" {
 		t.Skip("ONEFONT_KIT not set")
 	}
-	// Groups that need a complex shaper or variation deltas in positioning
-	// lookups are only reported until those exist.
-	gate := map[string]bool{"latin": true, "cjk": true, "hebrew": true}
+	// Groups whose shaper is written must match; the others are only reported.
+	gate := map[string]bool{"latin": true, "cjk": true, "hebrew": true, "arabic": true, "mixed": true, "variable": true, "variable-cff2": true}
 	groups, _ := filepath.Glob(filepath.Join(root, "suites", "shape", "*"))
 	want := map[string]bool{}
 	if g := os.Getenv("ONEFONT_KIT_GROUPS"); g != "" {
