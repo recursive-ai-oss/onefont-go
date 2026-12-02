@@ -1,6 +1,9 @@
 package otlayout
 
-import "math/bits"
+import (
+	"math"
+	"math/bits"
+)
 
 // applyGPOSSubtable applies one GPOS subtable (lookup types 1-8; the
 // extension type 9 is unwrapped before this) at the current glyph. Each
@@ -33,21 +36,53 @@ func (c *ctx) applyGPOSSubtable(typ int, st []byte) bool {
 // valueSize is the byte size of a ValueRecord with the given ValueFormat.
 func valueSize(format int) int { return 2 * bits.OnesCount8(uint8(format)) }
 
-// applyValue adds the ValueRecord at vr to glyph i. Device and variation
-// index tables are not applied; the y advance is for vertical text only.
-func (c *ctx) applyValue(i int, vr []byte, format int) {
+// deviceDelta reads the Device table dev of a value record or anchor and
+// returns its adjustment in font units. Only the VariationIndex form
+// (deltaFormat 0x8000) counts: it names a row of the GDEF item variation
+// store, scaled at the plan's coordinates. The pixel-size forms (delta
+// formats 1 to 3) adjust a glyph for one rendering size in whole pixels; the
+// output here is unhinted font units at no particular size, so they are
+// ignored.
+func (c *ctx) deviceDelta(dev []byte) int32 {
+	if !c.varOn || len(dev) < 6 || u16(dev, 4) != 0x8000 {
+		return 0
+	}
+	st := c.gdef.VarStore()
+	if st == nil {
+		return 0
+	}
+	return int32(math.Floor(st.Delta(u16(dev, 0), u16(dev, 2), c.coords) + 0.5))
+}
+
+// applyValue adds the ValueRecord at vr to glyph i. parent is the table the
+// record sits in: its device table offsets count from there (GPOS,
+// "ValueRecord"). The y advance is for vertical text only.
+func (c *ctx) applyValue(i int, vr, parent []byte, format int) {
 	b := c.b
 	o := 0
-	if format&0x01 != 0 {
-		b.Dx[i] += int32(i16(vr, o))
-		o += 2
+	var f [8]int // the record's fields in format-bit order
+	for bit := range 8 {
+		if format&(1<<bit) != 0 {
+			f[bit] = i16(vr, o)
+			if bit >= 4 {
+				f[bit] = u16(vr, o)
+			}
+			o += 2
+		}
 	}
-	if format&0x02 != 0 {
-		b.Dy[i] += int32(i16(vr, o))
-		o += 2
-	}
-	if format&0x04 != 0 {
-		b.Ax[i] += int32(i16(vr, o))
+	b.Dx[i] += int32(f[0])
+	b.Dy[i] += int32(f[1])
+	b.Ax[i] += int32(f[2])
+	if c.varOn {
+		if f[4] != 0 {
+			b.Dx[i] += c.deviceDelta(sub(parent, f[4]))
+		}
+		if f[5] != 0 {
+			b.Dy[i] += c.deviceDelta(sub(parent, f[5]))
+		}
+		if f[6] != 0 {
+			b.Ax[i] += c.deviceDelta(sub(parent, f[6]))
+		}
 	}
 }
 
@@ -61,12 +96,12 @@ func (c *ctx) gposSingle(st []byte) bool {
 	vf := u16(st, 4)
 	switch u16(st, 0) {
 	case 1:
-		c.applyValue(b.idx, sub(st, 6), vf)
+		c.applyValue(b.idx, sub(st, 6), st, vf)
 	case 2:
 		if ci >= u16(st, 6) {
 			return false
 		}
-		c.applyValue(b.idx, sub(st, 8+ci*valueSize(vf)), vf)
+		c.applyValue(b.idx, sub(st, 8+ci*valueSize(vf)), st, vf)
 	default:
 		return false
 	}
@@ -91,6 +126,7 @@ func (c *ctx) gposPair(st []byte) bool {
 	}
 	second := b.ID[j]
 	var rec []byte
+	parent := st // the table device offsets in the value records count from
 	switch u16(st, 0) {
 	case 1:
 		if ci >= u16(st, 8) {
@@ -112,7 +148,7 @@ func (c *ctx) gposPair(st []byte) bool {
 			case second > g:
 				lo = m + 1
 			default:
-				rec = sub(set, 2+m*size+2)
+				rec, parent = sub(set, 2+m*size+2), set
 				lo = hi
 			}
 		}
@@ -134,8 +170,8 @@ func (c *ctx) gposPair(st []byte) bool {
 	default:
 		return false
 	}
-	c.applyValue(b.idx, rec, vf1)
-	c.applyValue(j, sub(rec, s1), vf2)
+	c.applyValue(b.idx, rec, parent, vf1)
+	c.applyValue(j, sub(rec, s1), parent, vf2)
 	if vf2 != 0 {
 		j++
 	}
@@ -143,16 +179,37 @@ func (c *ctx) gposPair(st []byte) bool {
 	return true
 }
 
-// anchor reads an Anchor table (formats 1 to 3). Contour points and device
-// tables are ignored: only the design coordinates are used.
-func anchor(a []byte) (x, y int, ok bool) {
-	if a == nil {
+// anchor reads the Anchor table a of glyph gid (formats 1 to 3). Format 2
+// names a contour point of the glyph, used when the plan can look it up and
+// the glyph has it; otherwise the table's own coordinates stand. Format 3
+// adds the VariationIndex device deltas of its x and y coordinates (see
+// deviceDelta for the pixel-size forms).
+func (c *ctx) anchor(a []byte, gid uint32) (x, y int, ok bool) {
+	if len(a) < 6 {
 		return 0, 0, false
 	}
-	if f := u16(a, 0); f < 1 || f > 3 || len(a) < 6 {
+	x, y = i16(a, 2), i16(a, 4)
+	switch u16(a, 0) {
+	case 1:
+	case 2:
+		if c.points != nil && len(a) >= 8 {
+			if px, py, found := c.points(gid, u16(a, 6)); found {
+				x, y = int(px), int(py)
+			}
+		}
+	case 3:
+		if c.varOn && len(a) >= 10 {
+			if o := u16(a, 6); o != 0 {
+				x += int(c.deviceDelta(sub(a, o)))
+			}
+			if o := u16(a, 8); o != 0 {
+				y += int(c.deviceDelta(sub(a, o)))
+			}
+		}
+	default:
 		return 0, 0, false
 	}
-	return i16(a, 2), i16(a, 4), true
+	return x, y, true
 }
 
 // gposCursive is lookup type 3, CursivePos format 1: the exit anchor of the
@@ -167,7 +224,7 @@ func (c *ctx) gposCursive(st []byte) bool {
 	if ci < 0 || ci >= u16(st, 4) {
 		return false
 	}
-	ex, ey, ok := anchor(subAt(st, 6+4*ci))
+	ex, ey, ok := c.anchor(subAt(st, 6+4*ci), b.ID[i])
 	if !ok {
 		return false
 	}
@@ -179,7 +236,7 @@ func (c *ctx) gposCursive(st []byte) bool {
 	if pi < 0 || pi >= u16(st, 4) {
 		return false
 	}
-	xx, xy, ok := anchor(subAt(st, 6+4*pi+2))
+	xx, xy, ok := c.anchor(subAt(st, 6+4*pi+2), b.ID[j])
 	if !ok {
 		return false
 	}
@@ -203,6 +260,7 @@ func (c *ctx) gposCursive(st []byte) bool {
 	if c.flag&lookupFlagRTL != 0 {
 		child, parent, dy = j, i, -dy
 	}
+	c.reverseCursive(child, parent)
 	b.Dy[child] = dy
 	b.AttachType[child] = AttachCursive
 	b.AttachChain[child] = int32(parent - child)
@@ -211,12 +269,12 @@ func (c *ctx) gposCursive(st []byte) bool {
 }
 
 // markAnchor returns the anchor and class of mark mi in a MarkArray.
-func markAnchor(ma []byte, mi int) (class, x, y int, ok bool) {
+func (c *ctx) markAnchor(ma []byte, mi int, gid uint32) (class, x, y int, ok bool) {
 	if mi >= u16(ma, 0) {
 		return 0, 0, 0, false
 	}
 	class = u16(ma, 2+4*mi)
-	x, y, ok = anchor(subAt(ma, 2+4*mi+2))
+	x, y, ok = c.anchor(subAt(ma, 2+4*mi+2), gid)
 	return
 }
 
@@ -259,7 +317,7 @@ func (c *ctx) gposMarkBase(st []byte) bool {
 		return false
 	}
 	mcc := u16(st, 6)
-	class, mx, my, ok := markAnchor(subAt(st, 8), mi)
+	class, mx, my, ok := c.markAnchor(subAt(st, 8), mi, b.ID[b.idx])
 	if !ok || class >= mcc {
 		return false
 	}
@@ -267,7 +325,7 @@ func (c *ctx) gposMarkBase(st []byte) bool {
 	if bi >= u16(ba, 0) {
 		return false
 	}
-	bx, by, ok := anchor(subAt(ba, 2+2*(bi*mcc+class)))
+	bx, by, ok := c.anchor(subAt(ba, 2+2*(bi*mcc+class)), b.ID[j])
 	if !ok {
 		return false
 	}
@@ -296,7 +354,7 @@ func (c *ctx) gposMarkLig(st []byte) bool {
 		return false
 	}
 	mcc := u16(st, 6)
-	class, mx, my, ok := markAnchor(subAt(st, 8), mi)
+	class, mx, my, ok := c.markAnchor(subAt(st, 8), mi, b.ID[b.idx])
 	if !ok || class >= mcc {
 		return false
 	}
@@ -313,7 +371,7 @@ func (c *ctx) gposMarkLig(st []byte) bool {
 	if id, mc := b.LigID[i], int(b.markComp(i)); id != 0 && mc > 0 && id == b.LigID[j] {
 		comp = min(comps, mc) - 1
 	}
-	bx, by, ok := anchor(subAt(att, 2+2*(comp*mcc+class)))
+	bx, by, ok := c.anchor(subAt(att, 2+2*(comp*mcc+class)), b.ID[j])
 	if !ok {
 		return false
 	}
@@ -356,7 +414,7 @@ func (c *ctx) gposMarkMark(st []byte) bool {
 		return false
 	}
 	mcc := u16(st, 6)
-	class, mx, my, ok := markAnchor(subAt(st, 8), mi)
+	class, mx, my, ok := c.markAnchor(subAt(st, 8), mi, b.ID[b.idx])
 	if !ok || class >= mcc {
 		return false
 	}
@@ -364,10 +422,50 @@ func (c *ctx) gposMarkMark(st []byte) bool {
 	if bi >= u16(m2, 0) {
 		return false
 	}
-	bx, by, ok := anchor(subAt(m2, 2+2*(bi*mcc+class)))
+	bx, by, ok := c.anchor(subAt(m2, 2+2*(bi*mcc+class)), b.ID[j])
 	if !ok {
 		return false
 	}
 	c.attachMark(j, bx-mx, by-my)
 	return true
 }
+
+// reverseCursive prepares glyph child to take a new cursive parent when it
+// is already linked to another glyph. The old chain child -> q -> r ... is
+// turned around, so the glyphs it joined now hang from child (the vertical
+// offset of each link negated) instead of leaving them stranded when child's
+// own link is replaced. Walking stops at newParent, the glyph the new link
+// goes to. The walk is iterative and bounded.
+func (c *ctx) reverseCursive(child, newParent int) {
+	b := c.b
+	n := b.Len()
+	var nodes [maxCursiveChain]int
+	var dys, chains [maxCursiveChain]int32
+	cnt := 0
+	for cur := child; cnt < maxCursiveChain; {
+		ch := b.AttachChain[cur]
+		if b.AttachType[cur] != AttachCursive || ch == 0 {
+			break
+		}
+		nodes[cnt], dys[cnt], chains[cnt] = cur, b.Dy[cur], ch
+		cnt++
+		next := cur + int(ch)
+		if next == newParent || next < 0 || next >= n {
+			break
+		}
+		cur = next
+	}
+	for m := range cnt {
+		next := nodes[m] + int(chains[m])
+		b.AttachType[nodes[m]], b.AttachChain[nodes[m]] = AttachNone, 0
+		if next == newParent || next < 0 || next >= n {
+			continue
+		}
+		b.Dy[next] = -dys[m]
+		b.AttachType[next], b.AttachChain[next] = AttachCursive, -chains[m]
+	}
+}
+
+// maxCursiveChain bounds how many glyphs one reversal walks; a longer chain
+// is cut, which only a hostile font can build.
+const maxCursiveChain = 256

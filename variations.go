@@ -434,15 +434,15 @@ func (in *Instance) HMetrics(g GlyphID) (advance, lsb int) {
 		if h.hasAdv {
 			outer, inner = h.adv.Lookup(int(g))
 		}
-		advance += int(math.Round(h.store.Delta(outer, inner, in.coords)))
+		advance += roundHalfUp(h.store.Delta(outer, inner, in.coords))
 		if h.lsb {
 			o, i := h.lsbMap.Lookup(int(g))
-			lsb += int(math.Round(h.store.Delta(o, i, in.coords)))
+			lsb += roundHalfUp(h.store.Delta(o, i, in.coords))
 		}
 		return
 	}
 	if vt.gvar != nil && in.face.format == OutlineTrueType {
-		advance += int(math.Round(in.face.gvarAdvanceDelta(int(g), in)))
+		advance += roundHalfUp(in.face.gvarAdvanceDelta(int(g), in))
 	}
 	return
 }
@@ -463,7 +463,7 @@ func (in *Instance) mvarDelta(tag string) int {
 	t := MakeTag(tag)
 	for _, r := range m.recs {
 		if r.tag == t {
-			return int(math.Round(m.store.Delta(r.outer, r.inner, in.coords)))
+			return roundHalfUp(m.store.Delta(r.outer, r.inner, in.coords))
 		}
 	}
 	return 0
@@ -492,3 +492,8 @@ func (in *Instance) Metrics() Metrics {
 	}
 	return m
 }
+
+// roundHalfUp rounds to the nearest integer with halves going up (toward
+// positive infinity), the rounding the reference output uses for
+// interpolated advances and metrics: -41.5 becomes -41.
+func roundHalfUp(v float64) int { return int(math.Floor(v + 0.5)) }

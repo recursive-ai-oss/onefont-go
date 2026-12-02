@@ -15,6 +15,13 @@ type testFont struct {
 	tables map[string][]byte
 	cmap   func(r rune) uint32
 	nHM    int
+
+	// A variable face at one design: normalised coordinates, advances and
+	// contour points at that design (set by the kit test through
+	// InstanceProvider).
+	coords []int16
+	advFn  func(gid uint32) int32
+	points ContourPointFunc
 }
 
 func parseTestFont(data []byte, face int) (*testFont, error) {
@@ -105,6 +112,9 @@ func cmapLookup(t []byte, c uint32) uint32 {
 }
 
 func (f *testFont) advance(gid uint32) int32 {
+	if f.advFn != nil {
+		return f.advFn(gid)
+	}
 	hm := f.tables["hmtx"]
 	if f.nHM == 0 {
 		return 0

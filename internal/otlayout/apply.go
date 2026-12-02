@@ -21,6 +21,12 @@ type ctx struct {
 	dig               *digest
 	autoZWNJ, autoZWJ bool
 
+	// Variation state (GPOS): normalised coordinates and the contour point
+	// lookup. varOn is false at the default design, where no delta applies.
+	coords []int16
+	varOn  bool
+	points ContourPointFunc
+
 	nest   int
 	ops    int // remaining work units; every pass stops when it runs out
 	maxLen int // largest buffer length a substitution may grow to
@@ -67,8 +73,14 @@ func (p *Plan) ApplyGPOS(b *Buffer) {
 	tp := p.tables[GPOS]
 	if tp != nil {
 		n := b.Len()
-		c := ctx{b: b, gdef: p.gdef, table: tp.table,
+		c := ctx{b: b, gdef: p.gdef, table: tp.table, coords: p.coords, points: p.points,
 			ops: workBudget(n, tp.table.LookupCount()), maxLen: max(n*growthFactor, minGrowth)}
+		for _, v := range p.coords {
+			c.varOn = c.varOn || v != 0
+		}
+		if p.zeroMarks == ZeroMarksEarly {
+			b.ZeroMarkAdvances()
+		}
 		for s := range tp.stages {
 			st := &tp.stages[s]
 			for li := range st.lookups {
@@ -81,6 +93,9 @@ func (p *Plan) ApplyGPOS(b *Buffer) {
 				st.pause(b)
 			}
 		}
+	}
+	if p.zeroMarks == ZeroMarksLate {
+		b.ZeroMarkAdvances()
 	}
 	b.ResolveAttachments()
 }

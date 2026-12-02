@@ -7,12 +7,21 @@ import (
 
 func shapeGPOS(t testing.TB, gdef []byte, feats []testFeature, lookups []testLookup, dir Direction, setup func(*Buffer), ids ...uint32) *Buffer {
 	t.Helper()
+	return shapeGPOSAt(t, nil, nil, gdef, feats, lookups, dir, setup, ids...)
+}
+
+// shapeGPOSAt is shapeGPOS at a design position: normalised coordinates and
+// the contour point lookup for format 2 anchors.
+func shapeGPOSAt(t testing.TB, coords []int16, points ContourPointFunc, gdef []byte, feats []testFeature, lookups []testLookup, dir Direction, setup func(*Buffer), ids ...uint32) *Buffer {
+	t.Helper()
 	tbl, err := ParseTable(layoutTable(feats, lookups), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	g := ParseGDEF(gdef)
 	pb := NewPlanBuilder(nil, tbl, g, []Tag{TagOf("DFLT")}, nil)
+	pb.SetCoords(coords)
+	pb.SetContourPoints(points)
 	for _, f := range feats {
 		pb.EnableFeature(TagOf(f.tag))
 	}
@@ -190,6 +199,23 @@ func TestGPOSCursive(t *testing.T) {
 	expectInts(t, "chain dy", b.Dy, 0, 10-50, 2*(10-50))
 }
 
+func TestGPOSCursiveReverse(t *testing.T) {
+	// Lookup 0 joins glyph 2 to glyph 1 (2 is the child). Lookup 1, with the
+	// RightToLeft flag, makes glyph 2 the child of glyph 3. Glyph 2 then has
+	// two links: the older chain 2 -> 1 is turned around so that glyph 1 hangs
+	// from glyph 2, and its vertical offset is the sum along the chain. The
+	// expected numbers are HarfBuzz's output for the same font.
+	c0 := asm([]any{1, ref(0), 2, 0, ref(1), ref(2), 0}, cov1(1, 2), anchor1(400, 10), anchor1(0, 50))
+	c1 := asm([]any{1, ref(0), 2, 0, ref(1), ref(2), 0}, cov1(2, 3), anchor1(400, 30), anchor1(0, 70))
+	lk := []testLookup{{3, 0, 0, [][]byte{c0}}, {3, 1, 0, [][]byte{c1}}}
+	b := shapeGPOS(t, nil, one("curs", 0, 1), lk, LTR, nil, 1, 2, 3)
+	expectInts(t, "dy", b.Dy, 80, 40, 0)
+	expectInts(t, "ax", b.Ax, 400, 400, 500)
+	// Without the first lookup there is nothing to reverse.
+	b = shapeGPOS(t, nil, one("curs", 1), lk, LTR, nil, 1, 2, 3)
+	expectInts(t, "second lookup alone dy", b.Dy, 0, 40, 0)
+}
+
 func TestGPOSContext(t *testing.T) {
 	// Lookup 0 adds 7 to the advance. The context lookup runs it on the
 	// second glyph of the sequence 1 2.
@@ -220,4 +246,37 @@ func TestResolveAttachmentsCycle(t *testing.T) {
 	if b.AttachType[0] != AttachNone {
 		t.Error("out-of-range link kept")
 	}
+}
+
+func TestZeroMarksLateBeforeAttach(t *testing.T) {
+	// Two marks on one base. With the marks' advances zeroed before
+	// attachments are resolved, both land on the base; with them left in, the
+	// second mark is also moved back over the first mark's advance.
+	gdef := gdefTable(cls2(1, 2, 1, 50, 52, 3), nil)
+	mb := markBase([]int{50, 51}, []int{1}, [2]int{10, 20}, [2]int{100, 200})
+	tbl, err := ParseTable(layoutTable(one("mark", 0), []testLookup{{4, 0, 0, [][]byte{mb}}}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(z ZeroMarks) []int32 {
+		g := ParseGDEF(gdef)
+		pb := NewPlanBuilder(nil, tbl, g, []Tag{TagOf("DFLT")}, nil)
+		pb.SetZeroMarkAdvances(z)
+		pb.EnableFeature(TagOf("mark"))
+		p := pb.Build(nil)
+		b := &Buffer{}
+		for i, id := range []uint32{1, 50, 51} {
+			b.Add(rune('a'+i), id, uint32(i))
+		}
+		b.SetMask(p.GlobalMask())
+		b.InitGlyphProps(g)
+		b.PreparePositions()
+		for i := range b.Ax {
+			b.Ax[i] = 500
+		}
+		p.ApplyGPOS(b)
+		return b.Dx
+	}
+	expectInts(t, "late", run(ZeroMarksLate), 0, 90-500, 90-500)
+	expectInts(t, "none", run(ZeroMarksNone), 0, 90-500, 90-500-500)
 }

@@ -326,3 +326,32 @@ func TestVarstore(t *testing.T) {
 		}
 	}
 }
+
+func TestContourPoint(t *testing.T) {
+	f := mustParse(t, fonttest.VariableTrueType(false))
+	// Glyph 1 is a 500 by 700 square; its third point is the far corner.
+	if x, y, ok := f.ContourPoint(1, 2); !ok || x != 500 || y != 700 {
+		t.Errorf("default point 2 = %d, %d, %v", x, y, ok)
+	}
+	// At wght 900 point 2 moves by (60, 100).
+	in := mustInstance(t, f, wght(900))
+	if x, y, ok := in.ContourPoint(1, 2); !ok || x != 560 || y != 800 {
+		t.Errorf("instance point 2 = %d, %d, %v", x, y, ok)
+	}
+	// A composite counts its components' points after placement: glyph 4 is the
+	// square shifted by (100,200), then the curve glyph.
+	if x, y, ok := f.ContourPoint(4, 4); !ok || x != 0 || y != 0 {
+		t.Errorf("composite point 4 = %d, %d, %v", x, y, ok)
+	}
+	for _, c := range []struct {
+		g GlyphID
+		n int
+	}{{1, 4}, {1, -1}, {99, 0}} {
+		if _, _, ok := f.ContourPoint(c.g, c.n); ok {
+			t.Errorf("point %d of glyph %d should not exist", c.n, c.g)
+		}
+	}
+	if _, _, ok := mustParse(t, fonttest.CFF()).ContourPoint(1, 0); ok {
+		t.Error("a CFF glyph has no contour points")
+	}
+}
