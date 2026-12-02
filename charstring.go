@@ -56,6 +56,9 @@ type charstring struct {
 func (c *charstring) reset(font *cffFont, priv *cffPrivate, sink PathSink, coords []int16) error {
 	c.font, c.local, c.sink = font, &priv.subrs, sink
 	c.sp, c.depth, c.steps, c.stems = 0, 0, 0, 0
+	// The transient array belongs to one charstring; a value left by the
+	// previous glyph must not be readable by this one.
+	c.trans = [csTransients]float64{}
 	c.x, c.y, c.open = 0, 0, false
 	c.cff2, c.coords, c.nscal = font.cff2, coords, 0
 	c.haveWidth = font.cff2 // CFF2 charstrings carry no width
