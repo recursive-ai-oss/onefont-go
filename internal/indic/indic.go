@@ -55,9 +55,8 @@ type masks struct {
 type Shaper struct {
 	shaping.Base
 
-	cfg     config
-	newSpec bool
-	virama  uint32
+	cfg    config
+	virama uint32
 
 	plan *otlayout.Plan
 	m    masks
@@ -84,10 +83,6 @@ type Shaper struct {
 // reordering) the presentation forms and the common features.
 func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	s.cfg = configFor(c.Script)
-	s.newSpec = false
-	if _, t, ok := c.GSUB.SelectScript(c.ScriptTags); ok {
-		s.newSpec = t&0xFF == '2'
-	}
 	has := func(t otlayout.Tag) bool {
 		return otlayout.HasFeature(c.GSUB, t, c.ScriptTags, c.LangTags) || otlayout.HasFeature(c.GPOS, t, c.ScriptTags, c.LangTags)
 	}
