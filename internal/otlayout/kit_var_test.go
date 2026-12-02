@@ -13,13 +13,13 @@ func init() {
 		}
 		var vs []onefont.Variation
 		for tag, v := range vars {
-			vs = append(vs, onefont.Variation{Tag: onefont.MakeTag(tag), Value: v})
+			vs = append(vs, onefont.Variation{Tag: onefont.MakeTag(tag), Value: float32(v)})
 		}
 		in, err := f.Instance(vs...)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		adv := func(gid uint32) int32 { return int32(in.Advance(onefont.GlyphID(gid))) }
+		adv := func(gid uint32) int32 { return in.Advance(onefont.GlyphID(gid)) }
 		// No contour point lookup: anchors of format 2 keep their design
 		// coordinates, which is what the reference shaper does.
 		return in.Coords(), adv, nil, nil

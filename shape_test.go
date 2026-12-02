@@ -74,7 +74,7 @@ func ligatureFont(t testing.TB) *Face {
 	return f
 }
 
-func shapeString(t *testing.T, f ShapeFont, text string, opts ...ShapeOption) *Run {
+func shapeString(t *testing.T, f Font, text string, opts ...ShapeOption) *Run {
 	t.Helper()
 	r, err := Shape(text, f, opts...)
 	if err != nil {
@@ -94,7 +94,7 @@ func TestShapeMapsAndClusters(t *testing.T) {
 		t.Errorf("clusters %v, want %v", r.Clusters, want)
 	}
 	for i, g := range r.Glyphs {
-		if int(r.AdvanceX[i]) != f.Advance(g) {
+		if r.AdvanceX[i] != f.Advance(g) {
 			t.Errorf("advance %d = %d, want %d", i, r.AdvanceX[i], f.Advance(g))
 		}
 	}
@@ -108,15 +108,15 @@ func TestShapeEmptyAndErrors(t *testing.T) {
 	if r := shapeString(t, f, ""); r.Len() != 0 {
 		t.Errorf("empty text gave %d glyphs", r.Len())
 	}
-	if _, err := Shape("A", nil); !errors.Is(err, ErrShape) {
+	if _, err := Shape("A", nil); !errors.Is(err, ErrInvalidArgument) {
 		t.Errorf("nil font: %v", err)
 	}
 	var nf *Face
-	if _, err := Shape("A", nf); !errors.Is(err, ErrShape) {
+	if _, err := Shape("A", nf); !errors.Is(err, ErrInvalidArgument) {
 		t.Errorf("nil face: %v", err)
 	}
 	var ni *Instance
-	if _, err := Shape("A", ni); !errors.Is(err, ErrShape) {
+	if _, err := Shape("A", ni); !errors.Is(err, ErrInvalidArgument) {
 		t.Errorf("nil instance: %v", err)
 	}
 	// Invalid UTF-8 shapes as U+FFFD, one per bad byte.
@@ -143,12 +143,12 @@ func TestShapeLigatureKernAndClusters(t *testing.T) {
 	if want := []GlyphID{1, 2}; !reflect.DeepEqual(r.Glyphs, want) {
 		t.Fatalf("glyphs %v, want %v", r.Glyphs, want)
 	}
-	if got, want := int(r.AdvanceX[0]), f.Advance(1)-50; got != want {
+	if got, want := r.AdvanceX[0], f.Advance(1)-50; got != want {
 		t.Errorf("kerned advance %d, want %d", got, want)
 	}
 	kernOff, _ := ParseFeature("kern=0")
 	r = shapeString(t, f, "AB", WithFeatures(off, kernOff))
-	if got, want := int(r.AdvanceX[0]), f.Advance(1); got != want {
+	if got, want := r.AdvanceX[0], f.Advance(1); got != want {
 		t.Errorf("unkerned advance %d, want %d", got, want)
 	}
 }
@@ -281,42 +281,45 @@ func TestRunAll(t *testing.T) {
 		}
 		n++
 	}
-	if n != 3 || r.Width() != int(r.AdvanceX[0]+r.AdvanceX[1]+r.AdvanceX[2]) {
+	if n != 3 || r.Width() != r.AdvanceX[0]+r.AdvanceX[1]+r.AdvanceX[2] {
 		t.Errorf("n=%d width=%d", n, r.Width())
 	}
 }
 
-func TestShapeRuns(t *testing.T) {
+func TestChainShapeRuns(t *testing.T) {
 	a, _ := Parse(fonttest.TrueType())
-	// The chain's second font is a plain mapper that covers Z only, so its run
-	// cannot be shaped.
-	chain := NewFallbackChain(a, zMapper{})
-	type seen struct {
-		font     int
-		shaped   bool
-		clusters []int
-	}
-	var got []seen
-	for fr, run := range chain.ShapeRuns(NewShaper(), "AZB") {
-		s := seen{font: fr.Font, shaped: run != nil}
-		if run != nil {
-			s.clusters = append(s.clusters, run.Clusters...)
+	// Font 0 is nil, so the uncovered Z falls to it and cannot be shaped: the
+	// error is yielded, with the run's range, and the iteration ends.
+	chain := NewFallbackChain(nil, a)
+	var ok [][]int
+	var failed ShapedRun
+	var failure error
+	for sr, err := range chain.ShapeRuns(NewShaper(), "AZB") {
+		if err != nil {
+			failed, failure = sr, err
+			continue
 		}
-		got = append(got, s)
+		ok = append(ok, append([]int(nil), sr.Run.Clusters...))
 	}
-	want := []seen{{0, true, []int{0}}, {1, false, nil}, {0, true, []int{2}}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("runs %v, want %v", got, want)
+	if want := [][]int{{0}}; !reflect.DeepEqual(ok, want) {
+		t.Errorf("shaped runs %v, want %v", ok, want)
 	}
-}
-
-type zMapper struct{}
-
-func (zMapper) GlyphIndex(r rune) GlyphID {
-	if r == 'Z' {
-		return 1
+	if !errors.Is(failure, ErrInvalidArgument) || failed.Start != 1 || failed.End != 2 || failed.Font != 0 || failed.Run != nil {
+		t.Errorf("failure %v on %+v", failure, failed)
 	}
-	return 0
+	// No fonts at all is an error for a non-empty text, nothing for an empty one.
+	for _, text := range []string{"A", ""} {
+		n, errs := 0, 0
+		for _, err := range NewFallbackChain().ShapeRuns(NewShaper(), text) {
+			n++
+			if errors.Is(err, ErrInvalidArgument) {
+				errs++
+			}
+		}
+		if (text == "") != (n == 0) || errs != n {
+			t.Errorf("empty chain, text %q: %d yields, %d errors", text, n, errs)
+		}
+	}
 }
 
 // A zero-value Shaper works, and agrees with one from NewShaper over reuse:

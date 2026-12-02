@@ -2,148 +2,90 @@ package onefont
 
 import (
 	"iter"
-	"sort"
 
 	"recursiveai.org/go/onefont/internal/segment"
 )
 
-// LineBreak is a line break opportunity: the boundary just before the rune
-// or byte at Pos (see [Segmenter]), or the end of the text.
-type LineBreak = segment.Break
+// LineBreak is a line break opportunity: the boundary at byte offset Pos,
+// just before the character that starts there, or the end of the text.
+type LineBreak struct {
+	// Pos is the byte offset of the boundary, after 0 and up to len(text).
+	Pos int
+	// Mandatory is true when the line must end here (a hard line break).
+	Mandatory bool
+}
 
 // Segmenter finds line break opportunities (UAX #14) and grapheme cluster,
 // word and sentence boundaries (UAX #29) for Unicode 17.0.0, with the
 // default rules and no tailoring: no locale rules, no dictionary for
 // scripts without spaces, no abbreviation lists.
 //
-// The Append methods take a string and report byte offsets, or take runes
-// and report rune indices (the Runes variants). A Segmenter keeps its
-// buffers between calls, so one Segmenter reused for many texts allocates
-// only while the buffers grow. The zero value is ready to use. A Segmenter
-// is not safe for concurrent use.
+// The Append methods take a string and report byte offsets. Every kind
+// reports the same thing, the boundaries after offset 0 up to len(text), so
+// the last entry is always len(text) and text[prev:b] is the segment ending
+// at b. A Segmenter keeps its buffers between calls, so one Segmenter reused
+// for many texts allocates only while the buffers grow. The zero value is
+// ready to use. A Segmenter is not safe for concurrent use.
 //
 // Invalid UTF-8 decodes to one U+FFFD per invalid byte, as Go's range loop
 // does, so every invalid byte is a rune of its own. At most 2³¹−1 runes of a
 // text are processed.
 type Segmenter struct {
-	s    segment.Segmenter
-	next []int // breaks found for the Next methods, reused between calls
+	s     segment.Segmenter
+	lines []segment.Break // scratch of AppendLineBreaks
 }
 
 // AppendGraphemeBreaks appends to dst the extended grapheme cluster
-// boundaries of text as byte offsets: 0, the start of every cluster, and
-// len(text). Empty text has none.
-func (g *Segmenter) AppendGraphemeBreaks(dst []int, text string) []int {
-	runes, offs := g.s.Decode(text)
-	return mapOffsets(g.s.Graphemes(dst, runes), len(dst), offs)
+// boundaries of text (UAX #29 rules GB1 to GB999) as byte offsets: the end of
+// every cluster, ending with len(text). Offset 0 is not listed, so for a
+// non-empty text the cluster i is text[prev:b] with prev the previous entry
+// (0 for the first). Empty text has none.
+func (s *Segmenter) AppendGraphemeBreaks(dst []int, text string) []int {
+	runes, offs := s.s.Decode(text)
+	return dropStart(mapOffsets(s.s.Graphemes(dst, runes), len(dst), offs), len(dst))
 }
 
-// AppendGraphemeBreaksRunes is [Segmenter.AppendGraphemeBreaks] for runes,
-// reporting rune indices.
-func (g *Segmenter) AppendGraphemeBreaksRunes(dst []int, text []rune) []int {
-	return g.s.Graphemes(dst, text)
-}
-
-// AppendWordBreaks appends to dst the word boundaries of text (UAX #29
-// rules WB1 to WB999) as byte offsets: 0, every boundary, and len(text).
-// Spaces and punctuation are segments of their own, so a boundary is not
-// necessarily the edge of a word that a user would select. Empty text has
-// none.
-func (g *Segmenter) AppendWordBreaks(dst []int, text string) []int {
-	runes, offs := g.s.Decode(text)
-	return mapOffsets(g.s.Words(dst, runes), len(dst), offs)
-}
-
-// AppendWordBreaksRunes is [Segmenter.AppendWordBreaks] for runes,
-// reporting rune indices.
-func (g *Segmenter) AppendWordBreaksRunes(dst []int, text []rune) []int {
-	return g.s.Words(dst, text)
+// AppendWordBreaks appends to dst the word boundaries of text (UAX #29 rules
+// WB1 to WB999) as byte offsets: every boundary after offset 0, ending with
+// len(text). Spaces and punctuation are segments of their own, so a boundary
+// is not necessarily the edge of a word that a user would select. Empty text
+// has none.
+func (s *Segmenter) AppendWordBreaks(dst []int, text string) []int {
+	runes, offs := s.s.Decode(text)
+	return dropStart(mapOffsets(s.s.Words(dst, runes), len(dst), offs), len(dst))
 }
 
 // AppendSentenceBreaks appends to dst the sentence boundaries of text (UAX
-// #29 rules SB1 to SB998) as byte offsets: 0, every boundary, and
-// len(text). Empty text has none.
-func (g *Segmenter) AppendSentenceBreaks(dst []int, text string) []int {
-	runes, offs := g.s.Decode(text)
-	return mapOffsets(g.s.Sentences(dst, runes), len(dst), offs)
-}
-
-// AppendSentenceBreaksRunes is [Segmenter.AppendSentenceBreaks] for runes,
-// reporting rune indices.
-func (g *Segmenter) AppendSentenceBreaksRunes(dst []int, text []rune) []int {
-	return g.s.Sentences(dst, text)
-}
-
-// NextWordBreak returns the first word boundary of text (as
-// [Segmenter.AppendWordBreaks] finds them) after the byte offset after, or
-// len(text) when there is none: after is the last boundary or beyond it.
-// Pass a boundary of the text (0, len(text), or an offset from the breaks);
-// for an offset inside a segment the result is the segment's end, which is
-// not the end of the segment that starts there.
-//
-// Each call looks at the whole text, because a word boundary can depend on
-// text far on either side of it; to walk a long text, take its breaks once
-// with [Segmenter.AppendWordBreaks] or [WordBreaks] instead of calling this
-// for each.
-func (g *Segmenter) NextWordBreak(text string, after int) int {
-	g.next = g.AppendWordBreaks(g.next[:0], text)
-	return nextAfter(g.next, after, len(text))
-}
-
-// NextWordBreakRunes is [Segmenter.NextWordBreak] for runes, taking and
-// returning rune indices.
-func (g *Segmenter) NextWordBreakRunes(text []rune, after int) int {
-	g.next = g.AppendWordBreaksRunes(g.next[:0], text)
-	return nextAfter(g.next, after, len(text))
-}
-
-// NextSentenceBreak returns the first sentence boundary of text (as
-// [Segmenter.AppendSentenceBreaks] finds them) after the byte offset after,
-// or len(text) when there is none. It looks at the whole text on each call;
-// see [Segmenter.NextWordBreak].
-func (g *Segmenter) NextSentenceBreak(text string, after int) int {
-	g.next = g.AppendSentenceBreaks(g.next[:0], text)
-	return nextAfter(g.next, after, len(text))
-}
-
-// NextSentenceBreakRunes is [Segmenter.NextSentenceBreak] for runes, taking
-// and returning rune indices.
-func (g *Segmenter) NextSentenceBreakRunes(text []rune, after int) int {
-	g.next = g.AppendSentenceBreaksRunes(g.next[:0], text)
-	return nextAfter(g.next, after, len(text))
-}
-
-// nextAfter returns the first element of the increasing list breaks that is
-// greater than after, or end when there is none.
-func nextAfter(breaks []int, after, end int) int {
-	i := sort.SearchInts(breaks, after+1)
-	if i == len(breaks) {
-		return end
-	}
-	return breaks[i]
+// #29 rules SB1 to SB998) as byte offsets: every boundary after offset 0,
+// ending with len(text). Empty text has none.
+func (s *Segmenter) AppendSentenceBreaks(dst []int, text string) []int {
+	runes, offs := s.s.Decode(text)
+	return dropStart(mapOffsets(s.s.Sentences(dst, runes), len(dst), offs), len(dst))
 }
 
 // AppendLineBreaks appends to dst the line break opportunities of text (UAX
 // #14 rules LB2 to LB31) as byte offsets, in increasing order. A break at
-// Pos allows a line to end just before it. Position 0 never appears; the
-// end of the text always does, and is Mandatory only when the text ends with
-// a hard line break (LF, CR, CRLF, NEL, form feed, vertical tab or a line or
-// paragraph separator). A break is Mandatory when the line must end there.
-// Empty text has none.
-func (g *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
-	runes, offs := g.s.Decode(text)
-	base := len(dst)
-	dst = g.s.Lines(dst, runes)
-	for i := base; i < len(dst); i++ {
-		dst[i].Pos = offs[dst[i].Pos]
+// Pos allows a line to end just before it. Like the other kinds, offset 0
+// never appears and the end of the text always does; the end is Mandatory
+// only when the text ends with a hard line break (LF, CR, CRLF, NEL, form
+// feed, vertical tab or a line or paragraph separator). A break is Mandatory
+// when the line must end there. Empty text has none.
+func (s *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
+	runes, offs := s.s.Decode(text)
+	s.lines = s.s.Lines(s.lines[:0], runes)
+	for _, b := range s.lines {
+		dst = append(dst, LineBreak{Pos: offs[b.Pos], Mandatory: b.Mandatory})
 	}
 	return dst
 }
 
-// AppendLineBreaksRunes is [Segmenter.AppendLineBreaks] for runes,
-// reporting rune indices.
-func (g *Segmenter) AppendLineBreaksRunes(dst []LineBreak, text []rune) []LineBreak {
-	return g.s.Lines(dst, text)
+// dropStart removes a leading offset 0 from dst[from:]: the internal
+// segmenter lists it, the public lists do not.
+func dropStart(dst []int, from int) []int {
+	if len(dst) > from && dst[from] == 0 {
+		dst = append(dst[:from], dst[from+1:]...)
+	}
+	return dst
 }
 
 // mapOffsets converts the rune indices dst[from:] to byte offsets.
@@ -155,9 +97,9 @@ func mapOffsets(dst []int, from int, offs []int) []int {
 }
 
 // GraphemeBreaks yields the extended grapheme cluster boundaries of text as
-// byte offsets: 0, the start of every cluster, and len(text). Empty text has
-// none. The breaks are found for the whole text before the first is
-// yielded.
+// byte offsets, as [Segmenter.AppendGraphemeBreaks] finds them: after offset
+// 0, ending with len(text). Empty text has none. The breaks are found for the
+// whole text before the first is yielded.
 func GraphemeBreaks(text string) iter.Seq[int] {
 	return func(yield func(int) bool) {
 		var s Segmenter
@@ -244,11 +186,12 @@ func Lines(text string) iter.Seq2[string, bool] {
 func segments(text string, find func(*Segmenter, []int, string) []int) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		var s Segmenter
-		bs := find(&s, nil, text)
-		for i := 1; i < len(bs); i++ {
-			if !yield(text[bs[i-1]:bs[i]]) {
+		prev := 0
+		for _, b := range find(&s, nil, text) {
+			if !yield(text[prev:b]) {
 				return
 			}
+			prev = b
 		}
 	}
 }

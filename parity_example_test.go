@@ -7,14 +7,14 @@ import (
 	"recursiveai.org/go/onefont/internal/fonttest"
 )
 
-func ExampleKerning() {
+func ExampleFace_Kerning() {
 	face, err := onefont.Parse(fonttest.TrueType())
 	if err != nil {
 		panic(err)
 	}
 	// The test font kerns glyphs 1 and 2 by -30 in its legacy kern table; the
 	// shaper puts the left half of such a value into the left advance.
-	fmt.Println(onefont.Kerning(face, 1, 2), onefont.Kerning(face, 2, 1))
+	fmt.Println(face.Kerning(1, 2), face.Kerning(2, 1))
 	// Output: -15 0
 }
 
@@ -27,7 +27,7 @@ func ExamplePath_Bounds() {
 	fmt.Println(tight, control)
 
 	// Mirror the outline left to right and move it into positive x.
-	p.Transform(onefont.Affine{A: -1, D: 1, E: 100})
+	p.Transform(onefont.Translate(100, 0).Mul(onefont.Scale(-1, 1)))
 	tight, _ = p.Bounds()
 	fmt.Println(tight)
 	// Output:
@@ -40,9 +40,9 @@ func ExampleFace_InstanceNamed() {
 	if err != nil {
 		panic(err)
 	}
-	in, ok, err := face.InstanceNamed("bold") // case is ignored
-	if err != nil || !ok {
-		panic("no such instance")
+	in, err := face.InstanceNamed("bold") // case is ignored
+	if err != nil {
+		panic(err)
 	}
 	for _, v := range in.Variations() {
 		fmt.Println(v.Tag, v.Value)
@@ -66,12 +66,20 @@ func ExampleIsSyllableScript() {
 	// Output: true false true
 }
 
-func ExampleSegmenter_NextWordBreak() {
-	var s onefont.Segmenter
-	text := "Hi there."
-	for i := 0; i < len(text); i = s.NextWordBreak(text, i) {
-		fmt.Printf("%d ", i)
+// Outlines are y up. A y-down canvas wants the outline scaled and flipped,
+// which is Scale(s, -s); Mul composes maps, applying the right one first.
+func ExampleScale() {
+	var p onefont.Path
+	p.MoveTo(0, 0)
+	p.LineTo(100, 700)
+	p.Close()
+	// Scale to 10 pixels per 1000 units, flip, then move the baseline to y=8.
+	p.Transform(onefont.Translate(0, 8).Mul(onefont.Scale(0.01, -0.01)))
+	for s := range p.All() {
+		fmt.Println(s.Kind, s.Pts[0])
 	}
-	fmt.Println(s.NextSentenceBreak(text, 0))
-	// Output: 0 2 3 8 9
+	// Output:
+	// move {0 8}
+	// line {1 1}
+	// close {0 0}
 }

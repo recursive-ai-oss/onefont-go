@@ -13,7 +13,7 @@ func ExampleGraphemeBreaks() {
 	}
 	fmt.Println()
 	// Output:
-	// 0 3 4 12
+	// 3 4 12
 }
 
 func ExampleGraphemes() {
@@ -77,6 +77,6 @@ func ExampleSegmenter() {
 		fmt.Println(breaks)
 	}
 	// Output:
-	// [0 2 3 5]
-	// [0 1 2 3]
+	// [2 3 5]
+	// [1 2 3]
 }

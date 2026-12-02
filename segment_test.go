@@ -28,13 +28,9 @@ func TestSegmentOffsets(t *testing.T) {
 	// 'é' is two bytes, the flag four per indicator, the invalid byte one rune.
 	text := "é\U0001F1E9\U0001F1EA\xffa"
 	got := s.AppendGraphemeBreaks([]int{-1}, text)
-	want := []int{-1, 0, 2, 10, 11, 12}
+	want := []int{-1, 2, 10, 11, 12}
 	if !slices.Equal(got, want) {
 		t.Errorf("byte offsets = %v, want %v", got, want)
-	}
-	got = s.AppendGraphemeBreaksRunes(nil, []rune(text))
-	if want := []int{0, 1, 3, 4, 5}; !slices.Equal(got, want) {
-		t.Errorf("rune indices = %v, want %v", got, want)
 	}
 }
 
@@ -83,10 +79,10 @@ func TestSegmentHostile(t *testing.T) {
 // checkSegments verifies invariants of all four segmenters on text.
 func checkSegments(t testing.TB, s *Segmenter, text string, id int) {
 	t.Helper()
-	valid := func(name string, bs []int, from0 bool) {
-		prev := -1
+	valid := func(name string, bs []int) {
+		prev := 0
 		for _, b := range bs {
-			if b <= prev || b < 0 || b > len(text) {
+			if b <= prev || b > len(text) {
 				t.Fatalf("%d: %s: breaks not increasing within the text: %v", id, name, bs[:min(len(bs), 20)])
 			}
 			if b < len(text) && !utf8.RuneStart(text[b]) && utf8.ValidString(text) {
@@ -100,24 +96,18 @@ func checkSegments(t testing.TB, s *Segmenter, text string, id int) {
 			}
 			return
 		}
-		if from0 && bs[0] != 0 {
-			t.Fatalf("%d: %s: first break %d", id, name, bs[0])
-		}
 		if bs[len(bs)-1] != len(text) {
 			t.Fatalf("%d: %s: last break %d, want %d", id, name, bs[len(bs)-1], len(text))
 		}
 	}
-	valid("grapheme", s.AppendGraphemeBreaks(nil, text), true)
-	valid("word", s.AppendWordBreaks(nil, text), true)
-	valid("sentence", s.AppendSentenceBreaks(nil, text), true)
+	valid("grapheme", s.AppendGraphemeBreaks(nil, text))
+	valid("word", s.AppendWordBreaks(nil, text))
+	valid("sentence", s.AppendSentenceBreaks(nil, text))
 	var lb []int
 	for _, b := range s.AppendLineBreaks(nil, text) {
 		lb = append(lb, b.Pos)
 	}
-	valid("line", lb, false)
-	if len(lb) > 0 && lb[0] == 0 {
-		t.Fatalf("%d: line break at 0", id)
-	}
+	valid("line", lb)
 }
 
 func FuzzSegment(f *testing.F) {

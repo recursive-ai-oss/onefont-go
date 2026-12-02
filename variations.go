@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"fmt"
 	"math"
 	"sync"
 
@@ -16,9 +17,9 @@ const maxAxes = 64
 // font designer chose, such as 100 to 900 for weight.
 type Axis struct {
 	Tag     Tag
-	Min     float64
-	Default float64 // within [Min, Max]
-	Max     float64
+	Min     float32
+	Default float32 // within [Min, Max]
+	Max     float32
 	Hidden  bool   // fvar axis flag HIDDEN_AXIS: not for direct display to users
 	NameID  NameID // name table ID of the axis label
 	Name    string // the label, chosen as Face.Name chooses; "" when the font has none
@@ -30,13 +31,22 @@ type NamedInstance struct {
 	SubfamilyNameID  NameID
 	PostScriptNameID NameID    // 0xFFFF when the record has none
 	PostScriptName   string    // the PostScript name, chosen as Face.Name chooses; "" when the record has none
-	Coords           []float64 // user-space value per axis, in Axes order
+	Coords           []float32 // user-space value per axis, in Axes order
 }
 
 // Variation sets one axis of an instance to a user-space value.
 type Variation struct {
 	Tag   Tag
-	Value float64
+	Value float32
+}
+
+// axisRec is an fvar axis record with its values kept in float64, so
+// normalisation does not lose the 16.16 fraction the font stores.
+type axisRec struct {
+	tag           Tag
+	min, def, max float64
+	hidden        bool
+	nameID        NameID
 }
 
 type avarPair struct{ from, to float64 }
@@ -65,7 +75,7 @@ type rawInstance struct {
 
 // varTables is everything a Face reads once to create instances.
 type varTables struct {
-	axes      []Axis
+	axes      []axisRec
 	instances []rawInstance
 	avar      [][]avarPair // per axis; nil when the axis has no map
 	gvar      *gvarTable
@@ -101,12 +111,12 @@ func (f *Face) readVars() (*varTables, error) {
 	}
 	for i := range n {
 		p := axesOff + i*axisSize
-		a := Axis{Tag: Tag(u32(t, p)), Min: fixed(t, p+4), Default: fixed(t, p+8), Max: fixed(t, p+12),
-			Hidden: u16(t, p+16)&1 != 0, NameID: NameID(u16(t, p+18))}
+		a := axisRec{tag: Tag(u32(t, p)), min: fixed(t, p+4), def: fixed(t, p+8), max: fixed(t, p+12),
+			hidden: u16(t, p+16)&1 != 0, nameID: NameID(u16(t, p+18))}
 		// Repair an inconsistent range rather than refuse the font: the default
 		// lies within [Min, Max].
-		a.Max = math.Max(a.Max, a.Min)
-		a.Default = math.Min(math.Max(a.Default, a.Min), a.Max)
+		a.max = math.Max(a.max, a.min)
+		a.def = math.Min(math.Max(a.def, a.min), a.max)
 		vt.axes = append(vt.axes, a)
 	}
 	instOff := axesOff + n*axisSize
@@ -254,9 +264,9 @@ func (f *Face) Axes() []Axis {
 		return nil
 	}
 	out := make([]Axis, len(vt.axes))
-	copy(out, vt.axes)
-	for i := range out {
-		out[i].Name = f.Name(out[i].NameID)
+	for i, a := range vt.axes {
+		out[i] = Axis{Tag: a.tag, Min: float32(a.min), Default: float32(a.def), Max: float32(a.max),
+			Hidden: a.hidden, NameID: a.nameID, Name: f.Name(a.nameID)}
 	}
 	return out
 }
@@ -270,7 +280,10 @@ func (f *Face) NamedInstances() []NamedInstance {
 	var out []NamedInstance
 	for _, r := range vt.instances {
 		ni := NamedInstance{Name: f.Name(NameID(r.subfamily)), SubfamilyNameID: NameID(r.subfamily),
-			PostScriptNameID: NameID(r.postscript), Coords: append([]float64(nil), r.coords...)}
+			PostScriptNameID: NameID(r.postscript), Coords: make([]float32, len(r.coords))}
+		for i, c := range r.coords {
+			ni.Coords[i] = float32(c)
+		}
 		if r.postscript != 0 && r.postscript != 0xFFFF {
 			ni.PostScriptName = f.Name(NameID(r.postscript))
 		}
@@ -301,13 +314,13 @@ func (f *Face) Normalize(vars ...Variation) ([]int16, error) {
 func (vt *varTables) userValues(vars []Variation) []float64 {
 	out := make([]float64, len(vt.axes))
 	for a, ax := range vt.axes {
-		v := ax.Default
+		v := ax.def
 		for _, w := range vars {
-			if w.Tag == ax.Tag && !math.IsNaN(w.Value) {
-				v = w.Value
+			if w.Tag == ax.tag && !math.IsNaN(float64(w.Value)) {
+				v = float64(w.Value)
 			}
 		}
-		out[a] = math.Min(math.Max(v, ax.Min), ax.Max)
+		out[a] = math.Min(math.Max(v, ax.min), ax.max)
 	}
 	return out
 }
@@ -321,10 +334,10 @@ func (vt *varTables) normalize(vars []Variation) []int16 {
 		ax := vt.axes[a]
 		var n float64
 		switch {
-		case v < ax.Default:
-			n = (v - ax.Default) / (ax.Default - ax.Min)
-		case v > ax.Default:
-			n = (v - ax.Default) / (ax.Max - ax.Default)
+		case v < ax.def:
+			n = (v - ax.def) / (ax.def - ax.min)
+		case v > ax.def:
+			n = (v - ax.def) / (ax.max - ax.def)
 		}
 		if a < len(vt.avar) {
 			n = avarMap(vt.avar[a], n)
@@ -386,12 +399,13 @@ func (f *Face) Instance(vars ...Variation) (*Instance, error) {
 
 // InstanceNamed returns the face at the named instance whose name equals name
 // ignoring ASCII case; of several with one name the first in fvar order wins.
-// The bool is false when the font has no instance of that name (including a
-// face without fvar). Errors are those of [Face.Instance].
-func (f *Face) InstanceNamed(name string) (*Instance, bool, error) {
+// It returns an error wrapping [ErrNotFound] when the font has no instance of
+// that name (including a face without fvar). Other errors are those of
+// [Face.Instance].
+func (f *Face) InstanceNamed(name string) (*Instance, error) {
 	vt, err := f.vars()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	for i, ni := range f.NamedInstances() {
 		if !equalFoldASCII(ni.Name, name) {
@@ -399,12 +413,11 @@ func (f *Face) InstanceNamed(name string) (*Instance, bool, error) {
 		}
 		vars := make([]Variation, len(vt.axes))
 		for a, ax := range vt.axes {
-			vars[a] = Variation{Tag: ax.Tag, Value: vt.instances[i].coords[a]}
+			vars[a] = Variation{Tag: ax.tag, Value: float32(vt.instances[i].coords[a])}
 		}
-		in, err := f.Instance(vars...)
-		return in, err == nil, err
+		return f.Instance(vars...)
 	}
-	return nil, false, nil
+	return nil, fmt.Errorf("%w: no named instance %q", ErrNotFound, name)
 }
 
 // equalFoldASCII compares a and b with the ASCII letters folded; other bytes
@@ -444,7 +457,7 @@ func (in *Instance) Variations() []Variation {
 	}
 	out := make([]Variation, len(user))
 	for a, v := range user {
-		out[a] = Variation{Tag: in.vt.axes[a].Tag, Value: v}
+		out[a] = Variation{Tag: in.vt.axes[a].tag, Value: float32(v)}
 	}
 	return out
 }
@@ -464,13 +477,13 @@ func (vt *varTables) denormalize(coords []int16) []float64 {
 		}
 		switch {
 		case n < 0:
-			out[a] = ax.Default + n*(ax.Default-ax.Min)
+			out[a] = ax.def + n*(ax.def-ax.min)
 		case n > 0:
-			out[a] = ax.Default + n*(ax.Max-ax.Default)
+			out[a] = ax.def + n*(ax.max-ax.def)
 		default:
-			out[a] = ax.Default
+			out[a] = ax.def
 		}
-		out[a] = math.Min(math.Max(out[a], ax.Min), ax.Max)
+		out[a] = math.Min(math.Max(out[a], ax.min), ax.max)
 	}
 	return out
 }
@@ -501,6 +514,21 @@ func (f *Face) instanceAt(vt *varTables, c []int16) *Instance {
 	}
 	return in
 }
+
+// GlyphIndex returns the glyph for r, as [Face.GlyphIndex] does: the cmap does
+// not vary.
+func (in *Instance) GlyphIndex(r rune) GlyphID { return in.face.GlyphIndex(r) }
+
+// GlyphIndexVariation is [Face.GlyphIndexVariation] of the instance's face.
+func (in *Instance) GlyphIndexVariation(r, selector rune) (GlyphID, bool) {
+	return in.face.GlyphIndexVariation(r, selector)
+}
+
+// NumGlyphs returns the face's glyph count.
+func (in *Instance) NumGlyphs() int { return in.face.numGlyphs }
+
+// UnitsPerEm returns the face's em size in font units.
+func (in *Instance) UnitsPerEm() int32 { return int32(in.face.upem) }
 
 // Face returns the face the instance varies.
 func (in *Instance) Face() *Face { return in.face }
@@ -533,7 +561,7 @@ func (in *Instance) GlyphPath(g GlyphID) (Path, error) {
 // has one; else, for a TrueType font with gvar, the left edge of the
 // instance's outline (the default bearing for a glyph with no outline); else
 // the default bearing.
-func (in *Instance) HMetrics(g GlyphID) (advance, lsb int) {
+func (in *Instance) HMetrics(g GlyphID) (advance, lsb int32) {
 	advance, lsb = in.hmetrics(g)
 	if in.active && in.face.format == OutlineTrueType && in.vt.gvar != nil && !(in.vt.hvar != nil && in.vt.hvar.lsb) {
 		// Without an HVAR side bearing mapping the bearing is the instance
@@ -548,7 +576,7 @@ func (in *Instance) HMetrics(g GlyphID) (advance, lsb int) {
 
 // hmetrics is HMetrics without the outline-derived bearing, which costs a
 // glyph decode that advance lookups on the shaping path must not pay.
-func (in *Instance) hmetrics(g GlyphID) (advance, lsb int) {
+func (in *Instance) hmetrics(g GlyphID) (advance, lsb int32) {
 	advance, lsb = in.face.HMetrics(g)
 	if !in.active {
 		return
@@ -573,14 +601,14 @@ func (in *Instance) hmetrics(g GlyphID) (advance, lsb int) {
 }
 
 // Advance returns the advance width at the instance (see HMetrics).
-func (in *Instance) Advance(g GlyphID) int {
+func (in *Instance) Advance(g GlyphID) int32 {
 	a, _ := in.hmetrics(g)
 	return a
 }
 
 // mvarDelta returns the rounded MVAR delta for a value tag (OpenType MVAR,
 // "Value tags"), or 0 when the font has no record for it.
-func (in *Instance) mvarDelta(tag string) int {
+func (in *Instance) mvarDelta(tag string) int32 {
 	m := in.vt.mvar
 	if m == nil {
 		return 0
@@ -603,7 +631,7 @@ func (in *Instance) Metrics() Metrics {
 	}
 	for _, e := range []struct {
 		tag string
-		dst *int
+		dst *int32
 	}{
 		{"hasc", &m.Ascender}, {"hdsc", &m.Descender}, {"hlgp", &m.LineGap},
 		{"tasc", &m.TypoAscent}, {"tdsc", &m.TypoDescent}, {"tlgp", &m.TypoLineGap},
@@ -621,4 +649,4 @@ func (in *Instance) Metrics() Metrics {
 // roundHalfUp rounds to the nearest integer with halves going up (toward
 // positive infinity), the rounding the reference output uses for
 // interpolated advances and metrics: -41.5 becomes -41.
-func roundHalfUp(v float64) int { return int(math.Floor(v + 0.5)) }
+func roundHalfUp(v float64) int32 { return int32(math.Floor(v + 0.5)) }

@@ -172,7 +172,7 @@ func TestConcurrentInstances(t *testing.T) {
 			defer func() { done <- struct{}{} }()
 			for range 200 {
 				for _, f := range faces {
-					in, err := f.Instance(Variation{MakeTag("wght"), float64(100 + 100*w)})
+					in, err := f.Instance(Variation{MakeTag("wght"), float32(100 + 100*w)})
 					if err != nil {
 						t.Error(err)
 						return

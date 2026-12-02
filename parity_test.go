@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -13,7 +14,7 @@ func TestKerningLegacyTable(t *testing.T) {
 	// puts half of a legacy value (rounded down) into the left advance.
 	for _, c := range []struct {
 		l, r GlyphID
-		want int
+		want int32
 	}{{1, 2, -15}, {2, 3, 7}, {3, 1, 0}, {1, 1, 0}, {1, 900, 0}} {
 		if got := f.Kerning(c.l, c.r); got != c.want {
 			t.Errorf("Kerning(%d,%d) = %d, want %d", c.l, c.r, got, c.want)
@@ -26,8 +27,8 @@ func TestKerningLegacyTable(t *testing.T) {
 			t.Errorf("Shaper.Kerning = %d", got)
 		}
 	}
-	var nilFont ShapeFont
-	if got := Kerning(nilFont, 1, 2); got != 0 {
+	var nilFont Font
+	if got := s.Kerning(nilFont, 1, 2); got != 0 {
 		t.Errorf("Kerning(nil) = %d", got)
 	}
 }
@@ -79,19 +80,19 @@ func TestPathTransform(t *testing.T) {
 			t.Errorf("point %d = %v, want %v", i, got[i], want[i])
 		}
 	}
-	if p.Segments[2].Kind != SegClose {
+	if p.Segments[2].Kind != PathClose {
 		t.Errorf("close lost")
 	}
-	if x, y := Identity.Apply(3, 4); x != 3 || y != 4 {
-		t.Errorf("Identity moved a point: %v %v", x, y)
+	if x, y := IdentityAffine().Apply(3, 4); x != 3 || y != 4 {
+		t.Errorf("IdentityAffine moved a point: %v %v", x, y)
 	}
 }
 
 func TestInstanceNamedAndVariations(t *testing.T) {
 	f := mustParse(t, fonttest.VariableTrueType(true))
-	in, ok, err := f.InstanceNamed("BOLD")
-	if err != nil || !ok {
-		t.Fatalf("InstanceNamed(BOLD) = %v %v", ok, err)
+	in, err := f.InstanceNamed("BOLD")
+	if err != nil {
+		t.Fatalf("InstanceNamed(BOLD): %v", err)
 	}
 	ref := mustInstance(t, f, wght(700))
 	if got := in.Variations(); len(got) != 1 || got[0] != (Variation{MakeTag("wght"), 700}) {
@@ -100,8 +101,8 @@ func TestInstanceNamedAndVariations(t *testing.T) {
 	if string(coordsKey(in.Coords())) != string(coordsKey(ref.Coords())) {
 		t.Errorf("named instance coords %v, want %v", in.Coords(), ref.Coords())
 	}
-	if _, ok, _ := f.InstanceNamed("Light"); ok {
-		t.Errorf("found an instance the font does not have")
+	if _, err := f.InstanceNamed("Light"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("InstanceNamed(Light) = %v, want ErrNotFound", err)
 	}
 
 	// Values beyond the axis are reported clamped; an unnamed axis reports its default.
@@ -114,7 +115,7 @@ func TestInstanceNamedAndVariations(t *testing.T) {
 	// An instance made from coordinates reports the values they stand for
 	// (avar maps 650 to 0.75, so 0.75 comes back as 650).
 	at, _ := f.InstanceAt([]int16{12288})
-	if got := at.Variations(); math.Abs(got[0].Value-650) > 0.1 {
+	if got := at.Variations(); math.Abs(float64(got[0].Value)-650) > 0.1 {
 		t.Errorf("InstanceAt Variations = %v", got)
 	}
 	// A static face has none.
@@ -178,31 +179,6 @@ func TestProperties(t *testing.T) {
 	}
 }
 
-func TestNextBreak(t *testing.T) {
-	var s Segmenter
-	text := "Hi there. Bye."
-	for _, c := range []struct{ after, word, sentence int }{
-		{0, 2, 10}, {2, 3, 10}, {3, 8, 10}, {8, 9, 10}, {9, 10, 10}, {10, 13, 14}, {13, 14, 14}, {14, 14, 14}, {50, 14, 14},
-	} {
-		if got := s.NextWordBreak(text, c.after); got != c.word {
-			t.Errorf("NextWordBreak(%d) = %d, want %d", c.after, got, c.word)
-		}
-		if got := s.NextSentenceBreak(text, c.after); got != c.sentence {
-			t.Errorf("NextSentenceBreak(%d) = %d, want %d", c.after, got, c.sentence)
-		}
-	}
-	r := []rune("héllo wörld")
-	if got := s.NextWordBreakRunes(r, 0); got != 5 {
-		t.Errorf("NextWordBreakRunes = %d", got)
-	}
-	if got := s.NextWordBreak("héllo", 0); got != 6 {
-		t.Errorf("NextWordBreak bytes = %d", got)
-	}
-	if got := s.NextWordBreak("", 0); got != 0 {
-		t.Errorf("empty = %d", got)
-	}
-}
-
 // FuzzGeometryAndKerning reads bounds, kerning and variation values from
 // whatever faces the bytes yield, and checks them for determinism.
 func FuzzGeometryAndKerning(f *testing.F) {
@@ -222,7 +198,7 @@ func FuzzGeometryAndKerning(f *testing.F) {
 				t.Fatalf("glyph %d: tight %v outside control %v", g, tight, control)
 			}
 			a := s.Kerning(face, GlyphID(g), GlyphID(g+1))
-			b := Kerning(face, GlyphID(g), GlyphID(g+1))
+			b := face.Kerning(GlyphID(g), GlyphID(g+1))
 			if a != b {
 				t.Fatalf("kerning %d,%d: reused shaper %d, pooled %d", g, g+1, a, b)
 			}
@@ -233,7 +209,7 @@ func FuzzGeometryAndKerning(f *testing.F) {
 			in.Kerning(1, 2)
 		}
 		for _, ni := range face.NamedInstances() {
-			if _, _, err := face.InstanceNamed(ni.Name); err != nil {
+			if _, err := face.InstanceNamed(ni.Name); err != nil {
 				continue
 			}
 		}
@@ -272,4 +248,14 @@ func BenchmarkProperties(b *testing.B) {
 		}
 	}
 	_ = n
+}
+
+func TestAffineBuilders(t *testing.T) {
+	m := Translate(10, 20).Mul(Scale(2, -2))
+	if x, y := m.Apply(3, 4); x != 16 || y != 12 {
+		t.Errorf("Translate.Mul(Scale) at (3,4) = %v,%v, want 16,12", x, y)
+	}
+	if got := IdentityAffine().Mul(m); got != m {
+		t.Errorf("identity.Mul(m) = %v, want %v", got, m)
+	}
 }

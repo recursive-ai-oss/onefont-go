@@ -18,10 +18,10 @@ func mustParse(t testing.TB, data []byte, opts ...Option) *Face {
 }
 
 // shape renders a path as compact text: M x y, L x y, Q cx cy x y, C ..., Z.
-func shape(p Path) []Segment { return p.Segments }
+func shape(p Path) []PathSegment { return p.Segments }
 
-func seg(kind SegmentKind, pts ...float32) Segment {
-	var s Segment
+func seg(kind PathSegmentKind, pts ...float32) PathSegment {
+	var s PathSegment
 	s.Kind = kind
 	for i := 0; i+1 < len(pts); i += 2 {
 		s.Pts[i/2] = Point{pts[i], pts[i+1]}
@@ -44,7 +44,7 @@ func TestTrueTypeFont(t *testing.T) {
 		t.Errorf("metrics\n got %+v\nwant %+v", m, want)
 	}
 	// Glyphs 0 to 4 have their own advance; 5 and 6 reuse the last, with bearings from the trailing array.
-	for g, w := range [][2]int{{500, 0}, {600, 10}, {610, 20}, {620, 30}, {630, 40}, {630, 50}, {630, 60}, {630, 0}} {
+	for g, w := range [][2]int32{{500, 0}, {600, 10}, {610, 20}, {620, 30}, {630, 40}, {630, 50}, {630, 60}, {630, 0}} {
 		if a, l := f.HMetrics(GlyphID(g)); a != w[0] || l != w[1] {
 			t.Errorf("HMetrics(%d) = %d, %d; want %v", g, a, l, w)
 		}
@@ -55,8 +55,8 @@ func TestTrueTypeFont(t *testing.T) {
 			t.Errorf("GlyphIndex(%U) = %d, want %d", r, g, w)
 		}
 	}
-	if f.Kern(1, 2) != -30 || f.Kern(2, 3) != 15 || f.Kern(3, 2) != 0 {
-		t.Errorf("kern: %d %d %d", f.Kern(1, 2), f.Kern(2, 3), f.Kern(3, 2))
+	if f.LegacyKern(1, 2) != -30 || f.LegacyKern(2, 3) != 15 || f.LegacyKern(3, 2) != 0 {
+		t.Errorf("kern: %d %d %d", f.LegacyKern(1, 2), f.LegacyKern(2, 3), f.LegacyKern(3, 2))
 	}
 	if f.Family() != "Test Typographic" || f.Subfamily() != "Regular" || f.FullName() != "Test Family Regular" ||
 		f.PostScriptName() != "TestFamily-Regular" || f.Name(NameFamily) != "Test Family" || f.Name(NameVersion) != "" {
@@ -90,20 +90,20 @@ func TestMacRomanTable(t *testing.T) {
 
 func TestTrueTypeOutlines(t *testing.T) {
 	f := mustParse(t, fonttest.TrueType())
-	cases := map[GlyphID][]Segment{
+	cases := map[GlyphID][]PathSegment{
 		0: nil,
-		1: {seg(SegMove, 0, 0), seg(SegLine, 500, 0), seg(SegLine, 500, 700), seg(SegLine, 0, 700), seg(SegClose)},
-		2: {seg(SegMove, 0, 0), seg(SegQuad, 250, 500, 500, 0), seg(SegClose)},
+		1: {seg(PathMove, 0, 0), seg(PathLine, 500, 0), seg(PathLine, 500, 700), seg(PathLine, 0, 700), seg(PathClose)},
+		2: {seg(PathMove, 0, 0), seg(PathQuad, 250, 500, 500, 0), seg(PathClose)},
 		// Four off-curve points: each midpoint becomes an on-curve point; the
 		// contour starts at the midpoint of the last and first.
-		3: {seg(SegMove, 0, 50), seg(SegQuad, 0, 0, 50, 0), seg(SegQuad, 100, 0, 100, 50),
-			seg(SegQuad, 100, 100, 50, 100), seg(SegQuad, 0, 100, 0, 50), seg(SegClose)},
+		3: {seg(PathMove, 0, 50), seg(PathQuad, 0, 0, 50, 0), seg(PathQuad, 100, 0, 100, 50),
+			seg(PathQuad, 100, 100, 50, 100), seg(PathQuad, 0, 100, 0, 50), seg(PathClose)},
 		// A square moved by (100,200), then the curve glyph at half scale.
-		4: {seg(SegMove, 100, 200), seg(SegLine, 600, 200), seg(SegLine, 600, 900), seg(SegLine, 100, 900), seg(SegClose),
-			seg(SegMove, 0, 0), seg(SegQuad, 125, 250, 250, 0), seg(SegClose)},
+		4: {seg(PathMove, 100, 200), seg(PathLine, 600, 200), seg(PathLine, 600, 900), seg(PathLine, 100, 900), seg(PathClose),
+			seg(PathMove, 0, 0), seg(PathQuad, 125, 250, 250, 0), seg(PathClose)},
 		// Second square's point 0 is placed on the first square's point 2.
-		5: {seg(SegMove, 0, 0), seg(SegLine, 500, 0), seg(SegLine, 500, 700), seg(SegLine, 0, 700), seg(SegClose),
-			seg(SegMove, 500, 700), seg(SegLine, 1000, 700), seg(SegLine, 1000, 1400), seg(SegLine, 500, 1400), seg(SegClose)},
+		5: {seg(PathMove, 0, 0), seg(PathLine, 500, 0), seg(PathLine, 500, 700), seg(PathLine, 0, 700), seg(PathClose),
+			seg(PathMove, 500, 700), seg(PathLine, 1000, 700), seg(PathLine, 1000, 1400), seg(PathLine, 500, 1400), seg(PathClose)},
 	}
 	for g, want := range cases {
 		p, err := f.GlyphPath(g)
@@ -134,12 +134,12 @@ func TestCFFOutlines(t *testing.T) {
 		if f.OutlineFormat() != OutlineCFF {
 			t.Fatalf("%s: format %v", name, f.OutlineFormat())
 		}
-		cases := map[GlyphID][]Segment{
+		cases := map[GlyphID][]PathSegment{
 			0: nil,
-			1: {seg(SegMove, 100, 0), seg(SegLine, 600, 0), seg(SegLine, 600, 700), seg(SegLine, 100, 700), seg(SegClose)},
-			2: {seg(SegMove, 0, 0), {Kind: SegCubic, Pts: [3]Point{{100, 200}, {200, 200}, {300, 0}}},
-				seg(SegLine, 0, 0), seg(SegClose)},
-			3: {seg(SegMove, 10, 20), seg(SegLine, 60, 20), seg(SegLine, 60, 80), seg(SegClose)},
+			1: {seg(PathMove, 100, 0), seg(PathLine, 600, 0), seg(PathLine, 600, 700), seg(PathLine, 100, 700), seg(PathClose)},
+			2: {seg(PathMove, 0, 0), {Kind: PathCubic, Pts: [3]Point{{100, 200}, {200, 200}, {300, 0}}},
+				seg(PathLine, 0, 0), seg(PathClose)},
+			3: {seg(PathMove, 10, 20), seg(PathLine, 60, 20), seg(PathLine, 60, 80), seg(PathClose)},
 		}
 		for g, want := range cases {
 			p, err := f.GlyphPath(g)

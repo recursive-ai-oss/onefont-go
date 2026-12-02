@@ -121,7 +121,7 @@ func TestSyriacAlaphForms(t *testing.T) {
 	without := multiLayout([]string{"isol", "fina"}, []int{1, 1}, []int{21, 22})
 	g := joiningFont(t, chars, fonttest.Table{Tag: "GSUB", Data: without})
 	for _, tc := range []struct {
-		face ShapeFont
+		face Font
 		text string
 		want []GlyphID
 	}{

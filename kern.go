@@ -41,11 +41,12 @@ func (f *Face) readKern() {
 	}
 }
 
-// Kern returns the horizontal kerning adjustment in font units between a
-// left and right glyph from the legacy kern table: the sum over format 0
+// LegacyKern returns the horizontal kerning adjustment in font units between a
+// left and right glyph from the legacy kern table only: the sum over format 0
 // subtables, where an override subtable replaces what came before. It is 0
-// for fonts without a kern table; GPOS kerning is the shaper's concern.
-func (f *Face) Kern(left, right GlyphID) int {
+// for fonts without a kern table. GPOS kerning is not consulted; [Face.Kerning]
+// gives the adjustment the shaper applies, from GPOS or this table.
+func (f *Face) LegacyKern(left, right GlyphID) int32 {
 	total := 0
 	key := int(left)<<16 | int(right)
 	for i := range f.kern {
@@ -63,7 +64,7 @@ func (f *Face) Kern(left, right GlyphID) int {
 			total += v
 		}
 	}
-	return total
+	return int32(total)
 }
 
 func (k *kernSubtable) find(key int) (int, bool) {

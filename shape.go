@@ -1,18 +1,52 @@
 package onefont
 
 import (
-	"errors"
 	"iter"
+	"math"
+	"strconv"
+	"strings"
 	"sync"
 
 	"recursiveai.org/go/onefont/internal/otlayout"
 	"recursiveai.org/go/onefont/internal/ucd"
 )
 
-// ShapeFont is a font a text can be shaped with: a *Face, at its default
-// design, or an *Instance of a variable face, whose advances are those of
-// the instance. The interface is sealed; no other type implements it.
-type ShapeFont interface {
+// Font is a font a text can be shaped with, a glyph source for fallback and a
+// source of metrics and outlines: a *Face at its default design, or an
+// *Instance of a variable face at one location. Code that only needs glyphs
+// and metrics takes a Font and accepts either.
+//
+// The interface is sealed: it cannot be implemented outside this package, so
+// the shaping engine can rely on its inputs. A type that embeds a Font to
+// wrap it shapes as the wrapped font does. An *Instance answers GlyphIndex,
+// GlyphIndexVariation, NumGlyphs and UnitsPerEm from its face; Advance,
+// HMetrics, Metrics, outlines, bounds and kerning follow the instance's
+// location.
+type Font interface {
+	// GlyphIndex returns the glyph for r, or 0 when the font has none.
+	GlyphIndex(r rune) GlyphID
+	// GlyphIndexVariation returns the glyph for r followed by the variation
+	// selector, and false when the font has no entry for the pair.
+	GlyphIndexVariation(r, selector rune) (g GlyphID, ok bool)
+	// NumGlyphs returns the glyph count.
+	NumGlyphs() int
+	// UnitsPerEm returns the size of the em square in font units.
+	UnitsPerEm() int32
+	// Advance returns the horizontal advance of glyph g in font units.
+	Advance(g GlyphID) int32
+	// HMetrics returns the advance and left side bearing of glyph g.
+	HMetrics(g GlyphID) (advance, lsb int32)
+	// Metrics returns the font-wide metrics.
+	Metrics() Metrics
+	// Outline sends glyph g's outline to sink.
+	Outline(g GlyphID, sink PathSink) error
+	// GlyphPath returns glyph g's outline as a Path.
+	GlyphPath(g GlyphID) (Path, error)
+	// GlyphBounds returns the tight and control boxes of glyph g's outline.
+	GlyphBounds(g GlyphID) (tight, control Rect, err error)
+	// Kerning returns the pair adjustment of (left, right); see [Shaper.Kerning].
+	Kerning(left, right GlyphID) int32
+
 	shapeFont() (*Face, *Instance)
 }
 
@@ -24,11 +58,6 @@ func (i *Instance) shapeFont() (*Face, *Instance) {
 	return i.face, i
 }
 
-// ErrShape reports a shaping request that cannot be carried out: a missing
-// font, or a text too long to index. Fonts never make Shape fail: a font
-// without the tables a feature needs just shapes without that feature.
-var ErrShape = errors.New("onefont: cannot shape")
-
 // maxShapeText is the longest text, in bytes, one shaping call takes. Text
 // positions are kept in 32 bits.
 const maxShapeText = 1 << 30
@@ -36,12 +65,25 @@ const maxShapeText = 1 << 30
 // Direction is the direction a run of text is shaped in.
 type Direction uint8
 
-// Directions for [WithDirection].
+// String names the direction: "auto", "ltr" or "rtl".
+func (d Direction) String() string {
+	switch d {
+	case DirectionLTR:
+		return "ltr"
+	case DirectionRTL:
+		return "rtl"
+	}
+	return "auto"
+}
+
+// Directions for [WithDirection], [TextRun] and [Bidi.Resolve].
 const (
 	// DirectionAuto takes the direction of the first strong character of the
 	// text (UAX #9 rules P2 and P3), left to right when there is none.
 	DirectionAuto Direction = iota
+	// DirectionLTR is left to right (a bidi level of 0).
 	DirectionLTR
+	// DirectionRTL is right to left (a bidi level of 1).
 	DirectionRTL
 )
 
@@ -51,6 +93,20 @@ const (
 type Feature struct {
 	Tag   Tag
 	Value uint32
+}
+
+// String formats the setting in the form [ParseFeature] reads: the tag alone
+// ("liga") for value 1, "-liga" for 0 and "salt=2" for any other value.
+// Spaces that pad the tag are left out.
+func (f Feature) String() string {
+	tag := strings.TrimRight(f.Tag.String(), " ")
+	switch f.Value {
+	case 1:
+		return tag
+	case 0:
+		return "-" + tag
+	}
+	return tag + "=" + strconv.FormatUint(uint64(f.Value), 10)
 }
 
 // ParseFeature reads a feature setting in the form hb-shape and CSS-like
@@ -132,8 +188,19 @@ type GlyphInfo struct {
 
 // Run is the result of shaping: the glyphs of a text in visual order, left
 // to right, as hb-shape prints them. For a right-to-left run that is the
-// reverse of logical order. The slices have equal length. A Run is reused by
-// passing it to [Shaper.Shape] again, which keeps its storage.
+// reverse of logical order. A Run is reused by passing it to [Shaper.Shape]
+// again, which keeps its storage.
+//
+// Advances and offsets are whole font units: for an instance of a variable
+// font each glyph's advance is the rounded value, so Width is the sum of the
+// rounded advances.
+//
+// Glyphs, Clusters, AdvanceX, AdvanceY, OffsetX and OffsetY always have equal
+// length: Run.At, Run.All and Run.Width rely on it, and At panics when it is
+// broken. A caller may reslice them, all together and by the same amount, or
+// read and write the elements, but must not append to one of them alone.
+// Origins is either empty or as long as the others. The shaper itself
+// reinitialises every slice on each call, so a Run needs no reset.
 //
 // Clusters follow HarfBuzz's default (monotone grapheme) level: a glyph's
 // cluster is the byte offset of the first character it stands for; the
@@ -189,13 +256,15 @@ func (r *Run) All() iter.Seq2[int, GlyphInfo] {
 	}
 }
 
-// Width returns the sum of the horizontal advances, in font units.
-func (r *Run) Width() int {
-	w := 0
+// Width returns the sum of the horizontal advances, in font units. The sum
+// stops at the largest or smallest int32 rather than wrapping; a run that
+// wide has no sensible width anyway.
+func (r *Run) Width() int32 {
+	var w int64
 	for _, a := range r.AdvanceX {
-		w += int(a)
+		w += int64(a)
 	}
-	return w
+	return int32(max(math.MinInt32, min(math.MaxInt32, w)))
 }
 
 func (r *Run) reset() {
@@ -213,7 +282,8 @@ var shaperPool = sync.Pool{New: func() any { return NewShaper() }}
 // allocating, keep a Shaper and a Run and call [Shaper.Shape].
 //
 // Text is UTF-8; each invalid byte shapes as U+FFFD. The error is non-nil
-// only when font is nil or the text is longer than 1 GiB.
+// only when font is nil ([ErrInvalidArgument]) or the text is longer than 1 GiB
+// ([ErrLimit]).
 //
 // A hostile font cannot make Shape run long or grow without bound. For a
 // text of n characters, the lookups of each table together take at most about
@@ -224,7 +294,7 @@ var shaperPool = sync.Pool{New: func() any { return NewShaper() }}
 // table or extension chain is followed by recursion. The result is then a
 // valid run, only not the one a well-formed font would give. Memory is
 // proportional to the run's final length, at most 32 times the text's.
-func Shape(text string, font ShapeFont, opts ...ShapeOption) (*Run, error) {
+func Shape(text string, font Font, opts ...ShapeOption) (*Run, error) {
 	s := shaperPool.Get().(*Shaper)
 	defer shaperPool.Put(s)
 	run := new(Run)

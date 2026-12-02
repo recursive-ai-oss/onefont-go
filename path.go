@@ -20,45 +20,47 @@ type PathSink interface {
 // Point is a position in font units.
 type Point struct{ X, Y float32 }
 
-// SegmentKind says what a Segment draws.
-type SegmentKind uint8
+// PathSegmentKind says what a PathSegment draws.
+type PathSegmentKind uint8
 
-// Segment kinds.
+// The kinds of PathSegment.
 const (
-	SegMove SegmentKind = iota
-	SegLine
-	SegQuad
-	SegCubic
-	SegClose
+	PathMove PathSegmentKind = iota
+	PathLine
+	PathQuad
+	PathCubic
+	PathClose
 )
 
 // String names the kind: "move", "line", "quad", "cubic" or "close".
-func (k SegmentKind) String() string {
+func (k PathSegmentKind) String() string {
 	switch k {
-	case SegMove:
+	case PathMove:
 		return "move"
-	case SegLine:
+	case PathLine:
 		return "line"
-	case SegQuad:
+	case PathQuad:
 		return "quad"
-	case SegCubic:
+	case PathCubic:
 		return "cubic"
 	}
 	return "close"
 }
 
-// Segment is one path command. Pts holds the points the kind uses, in
-// drawing order: Move and Line use Pts[0]; Quad uses control, end; Cubic
-// uses control 1, control 2, end; Close uses none.
-type Segment struct {
-	Kind SegmentKind
+// PathSegment is one path command. Pts holds the points the kind uses, in
+// drawing order: PathMove and PathLine use Pts[0]; PathQuad uses control,
+// end; PathCubic uses control 1, control 2, end; PathClose uses none.
+type PathSegment struct {
+	Kind PathSegmentKind
 	Pts  [3]Point
 }
 
 // Path records an outline. The zero value is an empty path ready to use, and
-// *Path implements PathSink. Reset keeps the backing array for reuse.
+// *Path implements PathSink. Segments is exported so a caller can read it
+// directly or append segments of its own, as long as every contour starts
+// with PathMove; Reset keeps the backing array for reuse.
 type Path struct {
-	Segments []Segment
+	Segments []PathSegment
 }
 
 // Reset empties the path, keeping its capacity.
@@ -66,30 +68,30 @@ func (p *Path) Reset() { p.Segments = p.Segments[:0] }
 
 // MoveTo implements PathSink.
 func (p *Path) MoveTo(x, y float32) {
-	p.Segments = append(p.Segments, Segment{Kind: SegMove, Pts: [3]Point{{x, y}}})
+	p.Segments = append(p.Segments, PathSegment{Kind: PathMove, Pts: [3]Point{{x, y}}})
 }
 
 // LineTo implements PathSink.
 func (p *Path) LineTo(x, y float32) {
-	p.Segments = append(p.Segments, Segment{Kind: SegLine, Pts: [3]Point{{x, y}}})
+	p.Segments = append(p.Segments, PathSegment{Kind: PathLine, Pts: [3]Point{{x, y}}})
 }
 
 // QuadTo implements PathSink.
 func (p *Path) QuadTo(cx, cy, x, y float32) {
-	p.Segments = append(p.Segments, Segment{Kind: SegQuad, Pts: [3]Point{{cx, cy}, {x, y}}})
+	p.Segments = append(p.Segments, PathSegment{Kind: PathQuad, Pts: [3]Point{{cx, cy}, {x, y}}})
 }
 
 // CubicTo implements PathSink.
 func (p *Path) CubicTo(c1x, c1y, c2x, c2y, x, y float32) {
-	p.Segments = append(p.Segments, Segment{Kind: SegCubic, Pts: [3]Point{{c1x, c1y}, {c2x, c2y}, {x, y}}})
+	p.Segments = append(p.Segments, PathSegment{Kind: PathCubic, Pts: [3]Point{{c1x, c1y}, {c2x, c2y}, {x, y}}})
 }
 
 // Close implements PathSink.
-func (p *Path) Close() { p.Segments = append(p.Segments, Segment{Kind: SegClose}) }
+func (p *Path) Close() { p.Segments = append(p.Segments, PathSegment{Kind: PathClose}) }
 
 // All iterates over the path's segments in order.
-func (p *Path) All() iter.Seq[Segment] {
-	return func(yield func(Segment) bool) {
+func (p *Path) All() iter.Seq[PathSegment] {
+	return func(yield func(PathSegment) bool) {
 		for _, s := range p.Segments {
 			if !yield(s) {
 				return
@@ -112,7 +114,7 @@ func (f *Face) Outline(g GlyphID, sink PathSink) error { return f.outline(g, sin
 // outline draws glyph g at an instance, or at the default design when in is nil.
 func (f *Face) outline(g GlyphID, sink PathSink, in *Instance) error {
 	if int(g) >= f.numGlyphs {
-		return &FontError{Kind: ErrGlyphID, Detail: "glyph id is not below maxp.numGlyphs"}
+		return &FontError{Err: ErrGlyphID, Detail: "glyph id is not below maxp.numGlyphs"}
 	}
 	var coords []int16
 	if in != nil {

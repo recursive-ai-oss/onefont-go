@@ -9,22 +9,22 @@ import (
 
 func TestBidiBasics(t *testing.T) {
 	var b Bidi
-	b.ResolveString("", BidiAuto)
-	if b.Len() != 0 || len(b.Paragraphs()) != 0 || len(b.Levels()) != 0 || b.ParagraphLevel() != 0 {
-		t.Errorf("empty text: len %d, %d paragraphs", b.Len(), len(b.Paragraphs()))
+	b.Resolve("", DirectionAuto)
+	if b.NumRunes() != 0 || len(b.Paragraphs()) != 0 || len(b.Levels()) != 0 || b.ParagraphLevel() != 0 {
+		t.Errorf("empty text: len %d, %d paragraphs", b.NumRunes(), len(b.Paragraphs()))
 	}
 
 	// Each invalid byte is a rune of its own.
-	b.ResolveString("a\xff\xfeb", BidiAuto)
-	if b.Len() != 4 || b.ByteOffset(4) != 4 || b.ByteOffset(2) != 2 || b.ByteOffset(99) != 4 {
-		t.Errorf("invalid UTF-8: len %d", b.Len())
+	b.Resolve("a\xff\xfeb", DirectionAuto)
+	if b.NumRunes() != 4 || len(b.Levels()) != 4 {
+		t.Errorf("invalid UTF-8: len %d", b.NumRunes())
 	}
 
 	// A paragraph separator ends a paragraph, and the next one has its own
-	// direction.
-	b.ResolveString("abc\u2029\u05d0\u05d1", BidiAuto)
+	// direction. Paragraph bounds are bytes; levels are per rune.
+	b.Resolve("abc\u2029\u05d0\u05d1", DirectionAuto)
 	ps := b.Paragraphs()
-	if len(ps) != 2 || ps[0].Level != 0 || ps[1].Level != 1 || ps[0].End != 4 || ps[1].Start != 4 {
+	if len(ps) != 2 || ps[0].Level != 0 || ps[1].Level != 1 || ps[0].End != 6 || ps[1].Start != 6 || ps[1].End != 10 {
 		t.Errorf("paragraphs = %+v", ps)
 	}
 	if got, want := b.Levels(), []BidiLevel{0, 0, 0, 0, 1, 1}; !slices.Equal(got, want) {
@@ -33,30 +33,34 @@ func TestBidiBasics(t *testing.T) {
 
 	// X9 removes the explicit controls; they have no level and no place in
 	// the order.
-	b.ResolveString("a\u202bb\u202c", BidiAuto)
+	b.Resolve("a\u202bb\u202c", DirectionAuto)
 	if got, want := b.Levels(), []BidiLevel{0, BidiRemoved, 2, BidiRemoved}; !slices.Equal(got, want) {
 		t.Errorf("levels = %v, want %v", got, want)
 	}
-	if got, want := b.VisualOrder(nil, 0, 4), []int{0, 2}; !slices.Equal(got, want) {
+	if got, want := b.VisualOrder(nil, 0, len("a\u202bb\u202c")), []int{0, 4}; !slices.Equal(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
 
-	// Rune input reports rune indices as byte offsets.
-	b.ResolveRunes([]rune("ab"), BidiRTL)
-	if b.ByteOffset(1) != 1 {
-		t.Errorf("ByteOffset on runes = %d", b.ByteOffset(1))
+	// A line bound inside a character moves to the character's end; bounds
+	// beyond the text are clamped.
+	b.Resolve("\u05d0\u05d1", DirectionAuto)
+	if got := b.VisualOrder(nil, 0, 1); !slices.Equal(got, []int{0}) {
+		t.Errorf("order of a line ending inside a rune = %v", got)
+	}
+	if got := b.VisualOrder(nil, -5, 99); !slices.Equal(got, []int{2, 0}) {
+		t.Errorf("order with clamped bounds = %v", got)
 	}
 }
 
 func TestBidiRuns(t *testing.T) {
 	// A removed character inside a run does not split it.
 	text := "\u05d0\u200d\u05d1 ab"
-	b := ResolveBidi(text, BidiRTL)
+	b := ResolveBidi(text, DirectionRTL)
 	var got []BidiRun
-	for r := range b.Runs(0, b.Len()) {
+	for r := range b.Runs(0, len(text)) {
 		got = append(got, r)
 	}
-	want := []BidiRun{{4, 6, 2}, {0, 4, 1}}
+	want := []BidiRun{{8, 10, 2}, {0, 8, 1}}
 	if !slices.Equal(got, want) {
 		t.Errorf("runs = %v, want %v", got, want)
 	}
@@ -68,10 +72,10 @@ func TestBidiReuseMatchesFresh(t *testing.T) {
 	var reused Bidi
 	for round := 0; round < 2; round++ {
 		for _, s := range texts {
-			reused.ResolveString(s, BidiAuto)
-			fresh := ResolveBidi(s, BidiAuto)
+			reused.Resolve(s, DirectionAuto)
+			fresh := ResolveBidi(s, DirectionAuto)
 			if !slices.Equal(reused.Levels(), fresh.Levels()) ||
-				!slices.Equal(reused.VisualOrder(nil, 0, reused.Len()), fresh.VisualOrder(nil, 0, fresh.Len())) {
+				!slices.Equal(reused.VisualOrder(nil, 0, len(s)), fresh.VisualOrder(nil, 0, len(s))) {
 				t.Errorf("%q: reused differs from fresh", s)
 			}
 		}
@@ -81,7 +85,8 @@ func TestBidiReuseMatchesFresh(t *testing.T) {
 // checkBidi verifies invariants every result must have.
 func checkBidi(t testing.TB, b *Bidi) {
 	t.Helper()
-	n := b.Len()
+	n := b.NumRunes()
+	end := b.byteAt(n)
 	lv := b.Levels()
 	if len(lv) != n {
 		t.Fatalf("%d levels for %d runes", len(lv), n)
@@ -95,13 +100,14 @@ func checkBidi(t testing.TB, b *Bidi) {
 			}
 		}
 	}
-	ord := b.VisualOrder(nil, 0, n)
+	ord := b.VisualOrder(nil, 0, end)
 	if len(ord) != kept {
 		t.Fatalf("order has %d entries, want %d", len(ord), kept)
 	}
 	seen := make([]bool, n)
-	for _, i := range ord {
-		if i < 0 || i >= n || seen[i] || lv[i] == BidiRemoved {
+	for _, off := range ord {
+		i := b.runeAt(off)
+		if i >= n || b.byteAt(i) != off || seen[i] || lv[i] == BidiRemoved {
 			t.Fatalf("bad order entry %d", i)
 		}
 		seen[i] = true
@@ -123,7 +129,7 @@ func TestBidiDeepNesting(t *testing.T) {
 	}
 	for name, s := range cases {
 		start := time.Now()
-		b := ResolveBidi(s, BidiAuto)
+		b := ResolveBidi(s, DirectionAuto)
 		checkBidi(t, b)
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%s: took %v", name, d)
@@ -131,7 +137,7 @@ func TestBidiDeepNesting(t *testing.T) {
 	}
 
 	// The deepest explicit level is 125, so the deepest resolved one is 126.
-	b := ResolveBidi(strings.Repeat("\u202b\u202a", 300)+"a", BidiLTR)
+	b := ResolveBidi(strings.Repeat("\u202b\u202a", 300)+"a", DirectionLTR)
 	lv := b.Levels()
 	if got := lv[len(lv)-1]; got != 125 && got != 126 {
 		t.Errorf("deepest level = %d", got)
@@ -142,7 +148,7 @@ func TestBidiBracketStackLimit(t *testing.T) {
 	// The bracket stack holds 63 openers; further openers stop pairing for
 	// the rest of the sequence (BD16), which must not panic or hang.
 	s := strings.Repeat("(", 200) + "\u05d0" + strings.Repeat(")", 200)
-	checkBidi(t, ResolveBidi(s, BidiLTR))
+	checkBidi(t, ResolveBidi(s, DirectionLTR))
 }
 
 func FuzzBidi(f *testing.F) {
@@ -151,8 +157,8 @@ func FuzzBidi(f *testing.F) {
 	}
 	var reused Bidi
 	f.Fuzz(func(t *testing.T, s string, dir uint8) {
-		d := BidiDirection(dir % 3)
-		reused.ResolveString(s, d)
+		d := Direction(dir % 3)
+		reused.Resolve(s, d)
 		checkBidi(t, &reused)
 		fresh := ResolveBidi(s, d)
 		if !slices.Equal(reused.Levels(), fresh.Levels()) {
@@ -160,8 +166,8 @@ func FuzzBidi(f *testing.F) {
 		}
 		// Runs cover every kept rune once.
 		count := 0
-		for r := range reused.Runs(0, reused.Len()) {
-			for i := r.Start; i < r.End; i++ {
+		for r := range reused.Runs(0, len(s)) {
+			for i := reused.runeAt(r.Start); i < reused.runeAt(r.End); i++ {
 				if reused.Levels()[i] != BidiRemoved {
 					count++
 				}
