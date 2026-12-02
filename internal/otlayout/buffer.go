@@ -118,6 +118,10 @@ type Buffer struct {
 	Positions
 	Dir Direction
 
+	// Overflow is set when a substitution was refused because it would have
+	// grown the buffer past its growth limit. Reset clears it.
+	Overflow bool
+
 	out     Glyphs
 	haveOut bool // lookup output is being built in out; otherwise edits are in place
 	idx     int
@@ -136,6 +140,7 @@ func (b *Buffer) Reset() {
 	b.AttachType, b.AttachChain = b.AttachType[:0], b.AttachChain[:0]
 	b.idx = 0
 	b.nextLig = 0
+	b.Overflow = false
 }
 
 // Add appends a glyph for character cp (0 when there is none) with the given

@@ -6,8 +6,15 @@ const (
 	maxContext   = 64 // glyphs in one context match
 	maxNesting   = 8  // depth of lookups applied from inside lookups
 	minGrowth    = 8192
-	growthFactor = 32
+	growthFactor = 4       // a run may grow to this many times its starting length...
+	maxExtra     = 1 << 20 // ...but by no more than this many glyphs
 )
+
+// growthLimit is the longest a buffer of n glyphs may become. Substitutions
+// that would pass it are refused and the buffer is marked Overflow.
+func growthLimit(n int) int {
+	return max(min(n*growthFactor, n+maxExtra), minGrowth)
+}
 
 type ctx struct {
 	b       *Buffer
@@ -47,7 +54,7 @@ func (p *Plan) ApplyGSUB(b *Buffer) {
 	}
 	n := b.Len()
 	c := ctx{b: b, gdef: p.gdef, table: tp.table, gsub: true,
-		ops: workBudget(n, tp.table.LookupCount()), maxLen: max(n*growthFactor, minGrowth)}
+		ops: workBudget(n, tp.table.LookupCount()), maxLen: growthLimit(n)}
 	for s := range tp.stages {
 		st := &tp.stages[s]
 		for li := range st.lookups {
@@ -74,7 +81,7 @@ func (p *Plan) ApplyGPOS(b *Buffer) {
 	if tp != nil {
 		n := b.Len()
 		c := ctx{b: b, gdef: p.gdef, table: tp.table, coords: p.coords, points: p.points,
-			ops: workBudget(n, tp.table.LookupCount()), maxLen: max(n*growthFactor, minGrowth)}
+			ops: workBudget(n, tp.table.LookupCount()), maxLen: growthLimit(n)}
 		for _, v := range p.coords {
 			c.varOn = c.varOn || v != 0
 		}

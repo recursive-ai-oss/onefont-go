@@ -18,9 +18,17 @@
 // The characters of a syllable share one cluster. Characters outside a
 // syllable (a leading consonant with no vowel after it, a second vowel, a
 // stray trailing consonant) are shown as they are, with no jamo feature.
+//
+// The tone marks U+302E and U+302F are written after their syllable but
+// drawn before it: the shaper moves the mark in front of the syllable it
+// follows, into the syllable's cluster. A tone mark that follows anything
+// else stays where it is and gets a dotted circle after it, when the face
+// has one.
 package hangul
 
 import (
+	"slices"
+
 	"recursiveai.org/go/onefont/internal/otlayout"
 	"recursiveai.org/go/onefont/internal/shapeprep"
 	"recursiveai.org/go/onefont/internal/shaping"
@@ -61,6 +69,10 @@ type Shaper struct {
 	runes []rune
 	src   []int32
 	role  []uint8
+
+	// The last syllable emitted spans s.runes[sylStart:sylEnd]; a tone mark
+	// moves in front of it only if nothing was emitted after it.
+	sylStart, sylEnd int
 }
 
 // New returns a Hangul shaper.
@@ -84,9 +96,15 @@ func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
 	if covers == nil {
 		covers = func(rune) bool { return true }
 	}
+	s.sylStart, s.sylEnd = 0, 0
 	for i := 0; i < len(in); {
 		r := in[i]
+		from := len(s.runes)
 		switch {
+		case r == toneDot || r == toneDoubleDot:
+			s.toneMark(covers, r, isrc[i])
+			i++
+			continue
 		case isL(r) && i+1 < len(in) && isV(in[i+1]):
 			n := 2
 			if i+2 < len(in) && isT(in[i+2]) {
@@ -99,10 +117,45 @@ func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
 		default:
 			s.emit(r, isrc[i], roleNone)
 			i++
+			continue
 		}
+		s.sylStart, s.sylEnd = from, len(s.runes)
 	}
 	t.Runes, s.runes = s.runes, t.Runes
 	t.Src, s.src = s.src, t.Src
+}
+
+// The Hangul tone marks (Unicode section 3.12 lists them with the jamo).
+const (
+	toneDot       = 0x302E
+	toneDoubleDot = 0x302F
+	dottedCircle  = 0x25CC
+)
+
+// toneMark places a tone mark: in front of the syllable just before it, or
+// after a dotted circle base of its own when no syllable is there.
+func (s *Shaper) toneMark(covers func(rune) bool, r rune, src int32) {
+	n := len(s.runes)
+	if s.sylEnd == n && s.sylStart < n {
+		i := s.sylStart
+		s.runes = slices.Insert(s.runes, i, r)
+		s.src = slices.Insert(s.src, i, s.src[i])
+		s.role = slices.Insert(s.role, i, roleNone)
+		s.sylStart, s.sylEnd = 0, 0
+		return
+	}
+	// Without a syllable the mark is drawn before the circle that stands in
+	// for its base, so the mark comes first. Like any mark it joins the
+	// cluster of what the text had before it, which after an earlier tone
+	// mark is that mark's syllable.
+	if n > 0 {
+		src = s.src[n-1]
+	}
+	s.emit(r, src, roleNone)
+	if covers(dottedCircle) {
+		s.emit(dottedCircle, src, roleNone)
+	}
+	s.sylStart, s.sylEnd = 0, 0
 }
 
 func (s *Shaper) emit(r rune, src int32, role uint8) {

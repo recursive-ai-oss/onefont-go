@@ -142,16 +142,10 @@ func (s *Shaper) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buff
 		s.text = append(s.text, rune(cp))
 	}
 	s.forms = shapeprep.JoiningForms(s.forms[:0], s.text)
-	// A font without fin2, fin3 or med2 lookups for the script shows the plain
-	// final form, as the Syriac page asks of fonts that do not distinguish them.
-	hasFin2 := otlayout.HasFeature(c.GSUB, formTags[2], c.ScriptTags, c.LangTags)
-	hasFin3 := otlayout.HasFeature(c.GSUB, formTags[3], c.ScriptTags, c.LangTags)
-	hasMed2 := otlayout.HasFeature(c.GSUB, formTags[5], c.ScriptTags, c.LangTags)
+	// A font without a fin2, fin3 or med2 feature gets no form feature on the
+	// letters that call for it: they keep their plain glyph, and the final
+	// and medial lookups do not stand in for them.
 	for i, f := range s.forms {
-		switch {
-		case f == shapeprep.FormFin2 && !hasFin2, f == shapeprep.FormFin3 && !hasFin3, f == shapeprep.FormMed2 && !hasMed2:
-			f = shapeprep.FormFina
-		}
 		tag, ok := formTag(f)
 		if !ok {
 			continue
