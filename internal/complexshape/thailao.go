@@ -42,9 +42,11 @@ func isThaiLaoAbove(r rune) bool {
 }
 
 // splitAm replaces each SARA AM by its two parts and moves the first part in
-// front of the above marks just before it. Both parts, and the marks they
-// pass, take the cluster of the character before the group, so the vowel
-// stays in the consonant's cluster.
+// front of the above marks just before it. The parts, the marks the ring
+// passes and the marks typed after the vowel all take the cluster of the
+// character before the group (or of the first passed mark when the vowel
+// starts the text), so the whole group stays in the consonant's cluster and
+// cluster values keep their order.
 func (s *ThaiLao) splitAm(t *shaping.Text) {
 	has := false
 	for _, r := range t.Runes {
@@ -57,10 +59,17 @@ func (s *ThaiLao) splitAm(t *shaping.Text) {
 		return
 	}
 	out, src := s.runes[:0], s.src[:0]
+	own, follow := int32(0), false // follow: marks after a vowel take own
 	for i, r := range t.Runes {
 		if r != 0x0E33 && r != 0x0EB3 {
+			x := t.Src[i]
+			if follow && shaping.IsMark(r) {
+				x = own
+			} else {
+				follow = false
+			}
 			out = append(out, r)
-			src = append(src, t.Src[i])
+			src = append(src, x)
 			continue
 		}
 		nik, aa := rune(0x0E4D), rune(0x0E32)
@@ -71,10 +80,14 @@ func (s *ThaiLao) splitAm(t *shaping.Text) {
 		for at > 0 && isThaiLaoAbove(out[at-1]) {
 			at--
 		}
-		own := t.Src[i]
-		if at > 0 {
+		own = t.Src[i]
+		switch {
+		case at > 0:
 			own = src[at-1]
+		case at < len(out):
+			own = src[at]
 		}
+		follow = true
 		out = append(out, 0)
 		src = append(src, 0)
 		copy(out[at+1:], out[at:])
