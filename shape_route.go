@@ -3,6 +3,7 @@ package onefont
 import (
 	"recursiveai.org/go/onefont/internal/arabic"
 	"recursiveai.org/go/onefont/internal/complexshape"
+	"recursiveai.org/go/onefont/internal/hangul"
 	"recursiveai.org/go/onefont/internal/indic"
 	"recursiveai.org/go/onefont/internal/shaping"
 	"recursiveai.org/go/onefont/internal/ucd"
@@ -21,6 +22,7 @@ var (
 	newMyanmarShaper shaping.Constructor = complexshape.NewMyanmar
 	newThaiLaoShaper shaping.Constructor = complexshape.NewThaiLao
 	newTibetanShaper shaping.Constructor = complexshape.NewTibetan
+	newHangulShaper  shaping.Constructor = hangul.New
 )
 
 // shaperKind names a shaper slot; slots are small numbers so a root-level
@@ -37,6 +39,7 @@ const (
 	kindMyanmar
 	kindThaiLao
 	kindTibetan
+	kindHangul
 	numShaperKinds
 )
 
@@ -59,6 +62,8 @@ func shaperConstructor(k shaperKind) shaping.Constructor {
 		return newThaiLaoShaper
 	case kindTibetan:
 		return newTibetanShaper
+	case kindHangul:
+		return newHangulShaper
 	}
 	return newDefaultShaper
 }
@@ -83,6 +88,8 @@ func shaperKindOf(s ucd.Script) shaperKind {
 		return kindThaiLao
 	case ucd.Script_Tibt:
 		return kindTibetan
+	case ucd.Script_Hang:
+		return kindHangul
 	case ucd.Script_Bali, ucd.Script_Java, ucd.Script_Sund, ucd.Script_Batk, ucd.Script_Bugi,
 		ucd.Script_Cham, ucd.Script_Lepc, ucd.Script_Limb, ucd.Script_Rjng, ucd.Script_Tglg,
 		ucd.Script_Hano, ucd.Script_Buhd, ucd.Script_Tagb, ucd.Script_Lana, ucd.Script_Talu,

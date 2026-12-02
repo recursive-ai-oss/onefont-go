@@ -53,6 +53,10 @@ type Context struct {
 	Glyph func(r rune) uint32
 	// Covers reports whether the face has a glyph for r.
 	Covers func(r rune) bool
+	// Advance returns the design advance of glyph g in font units, at the
+	// face's variation location. A shaper that places marks itself, after
+	// the engine has zeroed their advances, reads their widths here.
+	Advance func(g uint32) int32
 }
 
 // Text is a run's characters between steps 1 and 2. Src[i] is the index, in

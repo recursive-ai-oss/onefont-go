@@ -47,10 +47,11 @@ type Shaper struct {
 	nplans  int
 	tick    uint64
 
-	face     *Face
-	inst     *Instance
-	glyphFn  func(rune) uint32
-	coversFn func(rune) bool
+	face      *Face
+	inst      *Instance
+	glyphFn   func(rune) uint32
+	coversFn  func(rune) bool
+	advanceFn func(uint32) int32
 }
 
 // NewShaper returns a Shaper ready to use.
@@ -64,6 +65,7 @@ func NewShaper() *Shaper {
 // first use, so callbacks never belong to a discarded copy.
 func (s *Shaper) init() {
 	s.glyphFn = s.glyph
+	s.advanceFn = s.advance
 	s.coversFn = func(r rune) bool { return s.glyph(r) != 0 }
 }
 
@@ -138,7 +140,7 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font ShapeFont) error {
 	e := s.plan(script, shapeDir)
 	sh := s.shaper(shaperKindOf(script))
 	c := &e.ctx
-	c.Glyph, c.Covers = s.glyphFn, s.coversFn
+	c.Glyph, c.Covers, c.Advance = s.glyphFn, s.coversFn, s.advanceFn
 
 	// Step 1: rewrite the characters.
 	s.text.Runes = append(s.text.Runes[:0], s.runes...)

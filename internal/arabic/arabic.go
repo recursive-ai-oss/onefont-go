@@ -9,7 +9,7 @@
 // med2); the form features are applied to those letters only, in the stages
 // the Arabic page lists:
 //
-//	ccmp, locl, then the form features, then rlig, then calt, then the rest
+//	stch, ccmp, locl, then the form features, then rlig, then calt, then the rest
 //	(liga, clig, mset and so on), then the positioning features.
 //
 // Marks are put in the order Unicode's Arabic Mark Rendering report (UAX
@@ -18,9 +18,12 @@
 package arabic
 
 import (
+	"slices"
+
 	"recursiveai.org/go/onefont/internal/otlayout"
 	"recursiveai.org/go/onefont/internal/shapeprep"
 	"recursiveai.org/go/onefont/internal/shaping"
+	"recursiveai.org/go/onefont/internal/ucd"
 )
 
 // formTags are the form features in the order the Arabic page applies them.
@@ -56,6 +59,9 @@ type Shaper struct {
 	shaping.Default
 	forms []shapeprep.JoinForm
 	text  []rune
+
+	// Work left for stretching abbreviation marks in this run.
+	glyphBudget, scanBudget int
 }
 
 // New returns a cursive-script shaper.
@@ -66,6 +72,10 @@ func New() shaping.Shaper { return &Shaper{} }
 // while it still makes both letters join.
 func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	pb.AddFeature(otlayout.TagOf("rvrn"), 0, 1)
+	pb.AddPause(otlayout.GSUB, nil)
+	// The Syriac abbreviation mark is cut into the pieces of a stretchable
+	// bar first; Finish then stretches it over the word.
+	pb.AddFeature(tagStch, 0, 1)
 	pb.AddPause(otlayout.GSUB, nil)
 	if c.Dir == otlayout.RTL {
 		pb.EnableFeature(otlayout.TagOf("rtla"))
@@ -93,11 +103,36 @@ func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	}
 }
 
+var tagStch = otlayout.TagOf("stch")
+
 // Prepare normalises the text, then orders each run of marks by the Arabic
-// mark rendering algorithm.
+// mark rendering algorithm. N'Ko text that starts with a mark gets a dotted
+// circle for the mark to sit on.
 func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
 	s.Default.Prepare(c, t)
 	reorderMarks(t)
+	if c.Script == ucd.Script_Nkoo {
+		insertLeadingCircle(c, t)
+	}
+}
+
+// insertLeadingCircle puts U+25CC before the first character of t, ignoring
+// invisible format characters, when that character is a mark and the face
+// has the circle. A mark that follows a letter, or a space, needs none.
+func insertLeadingCircle(c *shaping.Context, t *shaping.Text) {
+	if c.Covers == nil || !c.Covers(0x25CC) {
+		return
+	}
+	for i, r := range t.Runes {
+		if shaping.IsDefaultIgnorable(r) {
+			continue
+		}
+		if shaping.IsMark(r) {
+			t.Runes = slices.Insert(t.Runes, i, 0x25CC)
+			t.Src = slices.Insert(t.Src, i, t.Src[i])
+		}
+		return
+	}
 }
 
 // Setup gives every letter the mask of its joining form.
@@ -107,13 +142,14 @@ func (s *Shaper) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buff
 		s.text = append(s.text, rune(cp))
 	}
 	s.forms = shapeprep.JoiningForms(s.forms[:0], s.text)
-	// A font without fin2 or fin3 lookups for the script shows the plain final
-	// form, as the Syriac page asks of fonts that do not distinguish them.
+	// A font without fin2, fin3 or med2 lookups for the script shows the plain
+	// final form, as the Syriac page asks of fonts that do not distinguish them.
 	hasFin2 := otlayout.HasFeature(c.GSUB, formTags[2], c.ScriptTags, c.LangTags)
 	hasFin3 := otlayout.HasFeature(c.GSUB, formTags[3], c.ScriptTags, c.LangTags)
+	hasMed2 := otlayout.HasFeature(c.GSUB, formTags[5], c.ScriptTags, c.LangTags)
 	for i, f := range s.forms {
 		switch {
-		case f == shapeprep.FormFin2 && !hasFin2, f == shapeprep.FormFin3 && !hasFin3:
+		case f == shapeprep.FormFin2 && !hasFin2, f == shapeprep.FormFin3 && !hasFin3, f == shapeprep.FormMed2 && !hasMed2:
 			f = shapeprep.FormFina
 		}
 		tag, ok := formTag(f)
