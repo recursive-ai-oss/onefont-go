@@ -114,6 +114,9 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 				seenBelow = true
 			}
 			cand = i
+			if cfg.blwfPostOnly {
+				setPos(b, i, posPostC)
+			}
 		} else if start < i && cat(b, i) == catZWJ && cat(b, i-1) == catH {
 			zwjStop = true
 			break
