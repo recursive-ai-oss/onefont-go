@@ -6,6 +6,7 @@ import (
 
 	"recursiveai.org/go/onefont/internal/otlayout"
 	"recursiveai.org/go/onefont/internal/shaping"
+	"recursiveai.org/go/onefont/internal/ucd"
 )
 
 func allCovered() *shaping.Context {
@@ -156,5 +157,31 @@ func TestTibetanDottedCircle(t *testing.T) {
 	got, _ = prepare(t, NewTibetan(), 0x0F40, 0x0F72)
 	if !slices.Equal(got, []rune{0x0F40, 0x0F72}) {
 		t.Errorf("a stack with a base got %x", got)
+	}
+}
+
+// Chakma and Cham take below-base vowels before above-base ones; every other
+// script takes them the other way round, so the same pair is one cluster in
+// one order and a broken cluster in the other.
+func TestUSEVowelOrderPerScript(t *testing.T) {
+	const ka, above, below = 0x11108, 0x11127, 0x11131
+	cases := []struct {
+		script ucd.Script
+		in     []rune
+		want   int // dotted circles inserted
+	}{
+		{ucd.Script_Cakm, []rune{ka, below, above}, 0},
+		{ucd.Script_Cakm, []rune{ka, above, below}, 1},
+		{ucd.Script_Java, []rune{ka, above, below}, 0},
+		{ucd.Script_Java, []rune{ka, below, above}, 1},
+	}
+	for _, c := range cases {
+		ctx := allCovered()
+		ctx.Script = c.script
+		tx := &shaping.Text{Runes: slices.Clone(c.in), Src: []int32{0, 1, 2}}
+		NewUSE().Prepare(ctx, tx)
+		if got := len(tx.Runes) - len(c.in); got != c.want {
+			t.Errorf("%v %x: %d dotted circles, want %d", c.script, c.in, got, c.want)
+		}
 	}
 }
