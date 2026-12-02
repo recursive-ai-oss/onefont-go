@@ -282,18 +282,20 @@ var shaperPool = sync.Pool{New: func() any { return NewShaper() }}
 // allocating, keep a Shaper and a Run and call [Shaper.Shape].
 //
 // Text is UTF-8; each invalid byte shapes as U+FFFD. The error is non-nil
-// only when font is nil ([ErrInvalidArgument]) or the text is longer than 1 GiB
+// only when font is nil ([ErrInvalidArgument]), or when the text is longer
+// than 1 GiB or the font's lookups would grow the run past the growth limit
 // ([ErrLimit]).
 //
 // A hostile font cannot make Shape run long or grow without bound. For a
 // text of n characters, the lookups of each table together take at most about
 // (n+8)*(64+4*L) steps for L lookups plus a fixed allowance; when that runs
 // out the remaining lookups are skipped and the glyphs so far are returned.
-// Substitution stops growing the run at 32*n glyphs (8192 at least), lookups
-// applied from inside lookups nest at most 8 deep, and no lookup list, class
-// table or extension chain is followed by recursion. The result is then a
-// valid run, only not the one a well-formed font would give. Memory is
-// proportional to the run's final length, at most 32 times the text's.
+// A run may not grow past 4*n glyphs (8192 at least), nor by more than 2^20
+// glyphs: a substitution that would pass that makes Shape return [ErrLimit]
+// instead of a truncated run. Lookups applied from inside lookups nest at
+// most 8 deep, and no lookup list, class table or extension chain is followed
+// by recursion. Memory is proportional to the run's length, so it is bounded
+// by the text's length plus the growth limit.
 func Shape(text string, font Font, opts ...ShapeOption) (*Run, error) {
 	s := shaperPool.Get().(*Shaper)
 	defer shaperPool.Put(s)

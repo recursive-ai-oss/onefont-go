@@ -88,8 +88,10 @@ func (s *Shaper) advance(g uint32) int32 {
 // [WithLanguage] and [WithFeatures].
 //
 // Nothing a font or text contains makes Shape panic or run unboundedly:
-// substitution and positioning keep work, nesting and growth budgets, and a
-// lookup that would exceed one stops being applied.
+// substitution and positioning keep work, nesting and growth budgets. A
+// lookup that would exceed the work or nesting budget stops being applied;
+// one that would grow the run past its limit makes Shape return [ErrLimit]
+// (see [Shape] for the limits).
 func (s *Shaper) Shape(dst *Run, text string, font Font, opts ...ShapeOption) error {
 	if s.glyphFn == nil {
 		s.init()
@@ -166,6 +168,10 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 
 	// Steps 3 to 5: substitution, advances, positioning.
 	e.plan.ApplyGSUB(b)
+	if b.Overflow {
+		dst.reset()
+		return ErrLimit
+	}
 	b.PreparePositions()
 	for i, g := range b.ID {
 		b.Ax[i] = s.advance(g)

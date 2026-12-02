@@ -112,7 +112,8 @@ func TestArabicFormsPerGlyph(t *testing.T) {
 }
 
 // A Syriac Alaph after a letter that does not join forward takes fin2, or fin3
-// after Dalath or Rish; a font without those features gets fina.
+// after Dalath or Rish; a font without those features leaves it plain, as
+// hb-shape does (TestSyriacMissingForms compares whole runs).
 func TestSyriacAlaphForms(t *testing.T) {
 	// Alaph U+0710 = glyph 1, dalath U+0715 = 2, waw U+0718 = 3.
 	chars := []rune{0x0710, 0x0715, 0x0718}
@@ -128,8 +129,8 @@ func TestSyriacAlaphForms(t *testing.T) {
 		{f, "\u0710", []GlyphID{21}},
 		{f, "\u0715\u0710", []GlyphID{24, 2}},
 		{f, "\u0718\u0710", []GlyphID{23, 3}},
-		{g, "\u0715\u0710", []GlyphID{22, 2}},
-		{g, "\u0718\u0710", []GlyphID{22, 3}},
+		{g, "\u0715\u0710", []GlyphID{1, 2}},
+		{g, "\u0718\u0710", []GlyphID{1, 3}},
 	} {
 		r := shapeString(t, tc.face, tc.text)
 		if r.Script != "Syrc" || !reflect.DeepEqual(r.Glyphs, tc.want) {

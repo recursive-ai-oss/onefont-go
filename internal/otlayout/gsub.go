@@ -78,6 +78,7 @@ func (c *ctx) gsubMultiple(st []byte) bool {
 		return true
 	}
 	if b.combined()+n-1 > c.maxLen {
+		b.Overflow = true
 		return false
 	}
 	b.ensureOut()

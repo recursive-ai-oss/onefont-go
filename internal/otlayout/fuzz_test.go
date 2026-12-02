@@ -96,7 +96,7 @@ func runFuzzCase(data []byte, noDigest bool) (ids, clusters []uint32, dx []int32
 		len(b.Ax) != n || len(b.Dx) != n || len(b.Dy) != n || len(b.AttachType) != n {
 		panic("buffer slices out of step")
 	}
-	if limit := max(len(glyphs)*growthFactor, minGrowth); n > limit {
+	if limit := growthLimit(len(glyphs)); n > limit {
 		panic("buffer grew past its limit")
 	}
 	return b.ID, b.Cluster, b.Dx, true

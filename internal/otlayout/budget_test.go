@@ -48,7 +48,7 @@ func TestGrowthLimit(t *testing.T) {
 		run[i] = 1
 	}
 	b := shapeGSUB(t, nil, one("test", 1), []testLookup{{2, 0, 0, [][]byte{mult}}, {5, 0, 0, [][]byte{st}}}, run...)
-	if limit := max(100*growthFactor, minGrowth); b.Len() > limit {
+	if limit := growthLimit(100); b.Len() > limit {
 		t.Errorf("buffer grew to %d, limit %d", b.Len(), limit)
 	}
 	if b.Len() <= 100 {
