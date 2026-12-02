@@ -110,6 +110,10 @@ func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	pb.AddPause(otlayout.GSUB, s.initialReordering)
 	for _, f := range basicFeatures {
 		fl := manual
+		if f.tag == tag("blwf") {
+			// Below-base forms are made through a joiner (Kannada Ra, ZWJ, Ka).
+			fl = otlayout.FeatureManualZWNJ
+		}
 		if f.perGlyph {
 			fl |= otlayout.FeaturePerGlyph
 		}

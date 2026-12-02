@@ -118,6 +118,7 @@ type rephMode uint8
 const (
 	rephImplicit rephMode = iota // Ra, Halant forms a reph
 	rephExplicit                 // Ra, Halant, ZWJ forms a reph
+	rephAny                      // Ra, Halant forms a reph, with or without a ZWJ after it
 	rephLog                      // a dedicated character (dot reph) is the reph
 )
 
@@ -149,7 +150,7 @@ func configFor(s ucd.Script) config {
 	case ucd.Script_Telu:
 		return config{virama: 0x0C4D, rephPos: rephAfterPost, rephMode: rephExplicit, blwfPostOnly: true}
 	case ucd.Script_Knda:
-		return config{virama: 0x0CCD, rephPos: rephAfterPost, blwfPostOnly: true}
+		return config{virama: 0x0CCD, rephPos: rephAfterPost, rephMode: rephAny, blwfPostOnly: true}
 	case ucd.Script_Mlym:
 		return config{virama: 0x0D4D, rephPos: rephAfterMain, rephMode: rephLog, noHalf: true, malayalam: true}
 	case ucd.Script_Sinh:

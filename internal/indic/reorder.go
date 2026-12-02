@@ -85,9 +85,10 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	switch {
 	case s.m.rphf != 0 && start+3 <= end && cat(b, start) == catRa && cat(b, start+1) == catH &&
 		((cfg.rephMode == rephImplicit && !isJoiner(cat(b, start+2))) ||
+			(cfg.rephMode == rephAny && cat(b, start+2) != catZWNJ) ||
 			(cfg.rephMode == rephExplicit && cat(b, start+2) == catZWJ)):
 		limit += 2
-		for limit < end && isJoiner(cat(b, limit)) {
+		for limit < end && isJoiner(cat(b, limit)) && cfg.rephMode != rephAny {
 			limit++
 		}
 		hasReph = true
@@ -126,7 +127,11 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 		}
 	}
 	// With no consonant fit to be the base, the first one after the reph is.
-	if !found && cand >= 0 {
+	if !found && cand >= 0 && zwjStop && i == start+2 && hasReph && cfg.rephMode == rephAny {
+		// Kannada: Ra, halant, ZWJ and a consonant with a below-base form.
+		// The Ra stays the base and the form is made after it.
+		base, hasReph = start, false
+	} else if !found && cand >= 0 {
 		base = cand
 	} else if !found && zwjStop {
 		base = end
@@ -195,15 +200,20 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 		// What follows the base was reordered: it shares the base's cluster.
 		b.MergeClusters(base, end)
 	}
-	for j := start; j < end && pos(b, j) == posRaToBecomeReph; j++ {
-		b.Mask[j] |= s.m.rphf
+	// Kannada: a joiner after the halant keeps the reph from forming.
+	if !(cfg.rephMode == rephAny && start+2 < end && cat(b, start+2) == catZWJ && pos(b, start) == posRaToBecomeReph) {
+		for j := start; j < end && pos(b, j) == posRaToBecomeReph; j++ {
+			b.Mask[j] |= s.m.rphf
+		}
 	}
 	pre := s.m.half | s.m.akhn | s.m.cjct
 	if !cfg.blwfPostOnly {
 		pre |= s.m.blwf
 	}
 	for j := start; j < base; j++ {
-		b.Mask[j] |= pre
+		if pos(b, j) != posRaToBecomeReph {
+			b.Mask[j] |= pre
+		}
 	}
 	if base < end {
 		b.Mask[base] |= s.m.akhn | s.m.cjct
