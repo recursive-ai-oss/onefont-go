@@ -16,8 +16,11 @@ func ExampleShaper_ShapeRuns() {
 		{Start: 0, End: 2, Direction: onefont.DirectionLTR},
 		{Start: 2, End: 5, Direction: onefont.DirectionLTR},
 	}
-	for run, shaped := range onefont.NewShaper().ShapeRuns(text, face, runs) {
-		fmt.Println(run.Start, shaped.Glyphs, shaped.Clusters)
+	for run, err := range onefont.NewShaper().ShapeRuns(text, face, runs) {
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(run.Start, run.Run.Glyphs, run.Run.Clusters)
 	}
 	// Output:
 	// 0 [1 2] [0 1]

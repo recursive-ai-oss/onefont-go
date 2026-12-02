@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,7 +15,8 @@ func TestShapeRunsAreShapedAlone(t *testing.T) {
 	runs := []TextRun{{0, 1, DirectionLTR}, {1, 3, DirectionLTR}}
 	var got [][]GlyphID
 	var clusters [][]int
-	for _, r := range s.ShapeRuns("ABA", f, runs) {
+	for sr, err := range s.ShapeRuns("ABA", f, runs) {
+		r := mustRun(t, sr, err)
 		got = append(got, append([]GlyphID(nil), r.Glyphs...))
 		clusters = append(clusters, append([]int(nil), r.Clusters...))
 	}
@@ -40,7 +42,8 @@ func TestShapeRunsCarryTheScript(t *testing.T) {
 	text := "\u0627\u06311 \u0662"
 	runs := []TextRun{{0, 4, DirectionRTL}, {4, 5, DirectionRTL}, {5, len(text), DirectionRTL}}
 	var scripts []string
-	for _, r := range s.ShapeRuns(text, f, runs) {
+	for sr, err := range s.ShapeRuns(text, f, runs) {
+		r := mustRun(t, sr, err)
 		scripts = append(scripts, r.Script)
 	}
 	if want := []string{"Arab", "Arab", "Arab"}; !reflect.DeepEqual(scripts, want) {
@@ -48,21 +51,24 @@ func TestShapeRunsCarryTheScript(t *testing.T) {
 	}
 	// The first run takes the default script; WithScript fixes every run.
 	scripts = scripts[:0]
-	for _, r := range s.ShapeRuns("12 3", f, []TextRun{{0, 2, 0}, {2, 4, 0}}, WithDefaultScript("Deva")) {
+	for sr, err := range s.ShapeRuns("12 3", f, []TextRun{{0, 2, 0}, {2, 4, 0}}, WithDefaultScript("Deva")) {
+		r := mustRun(t, sr, err)
 		scripts = append(scripts, r.Script)
 	}
 	if want := []string{"Deva", "Deva"}; !reflect.DeepEqual(scripts, want) {
 		t.Errorf("default script: %v, want %v", scripts, want)
 	}
 	scripts = scripts[:0]
-	for _, r := range s.ShapeRuns("\u0627 A", f, []TextRun{{0, 2, 0}, {2, 3, 0}}, WithScript("Hebr")) {
+	for sr, err := range s.ShapeRuns("\u0627 A", f, []TextRun{{0, 2, 0}, {2, 3, 0}}, WithScript("Hebr")) {
+		r := mustRun(t, sr, err)
 		scripts = append(scripts, r.Script)
 	}
 	if want := []string{"Hebr", "Hebr"}; !reflect.DeepEqual(scripts, want) {
 		t.Errorf("forced script: %v, want %v", scripts, want)
 	}
 	// No script anywhere: Common.
-	for _, r := range s.ShapeRuns("12", f, []TextRun{{0, 2, 0}}) {
+	for sr, err := range s.ShapeRuns("12", f, []TextRun{{0, 2, 0}}) {
+		r := mustRun(t, sr, err)
 		if r.Script != "Zyyy" {
 			t.Errorf("script %q, want Zyyy", r.Script)
 		}
@@ -74,7 +80,8 @@ func TestShapeRunsBounds(t *testing.T) {
 	f := ligatureFont(t)
 	s := NewShaper()
 	n := 0
-	for _, r := range s.ShapeRuns("AB", f, []TextRun{{-5, 100, 0}, {3, 1, 0}, {100, 200, 0}, {1, 1, 0}}) {
+	for sr, err := range s.ShapeRuns("AB", f, []TextRun{{-5, 100, 0}, {3, 1, 0}, {100, 200, 0}, {1, 1, 0}}) {
+		r := mustRun(t, sr, err)
 		if n > 0 && r.Len() != 0 {
 			t.Errorf("run %d has %d glyphs, want none", n, r.Len())
 		}
@@ -83,8 +90,15 @@ func TestShapeRunsBounds(t *testing.T) {
 	if n != 4 {
 		t.Errorf("%d runs yielded, want 4", n)
 	}
-	for range s.ShapeRuns("AB", nil, []TextRun{{0, 1, 0}}) {
-		t.Error("a nil font yields nothing")
+	errs := 0
+	for sr, err := range s.ShapeRuns("AB", nil, []TextRun{{0, 1, 0}, {1, 2, 0}}) {
+		if !errors.Is(err, ErrInvalidArgument) || sr.Run != nil {
+			t.Errorf("nil font: %+v, %v", sr, err)
+		}
+		errs++
+	}
+	if errs != 1 {
+		t.Errorf("nil font: %d errors yielded, want one that ends the iteration", errs)
 	}
 }
 
@@ -159,7 +173,11 @@ func FuzzShapeRuns(f *testing.F) {
 	s := NewShaper()
 	f.Fuzz(func(t *testing.T, text string, a, b byte) {
 		runs := []TextRun{{0, int(a) - 8, Direction(a % 3)}, {int(a) - 8, int(b), Direction(b % 3)}, {int(b) - 3, len(text) + 4, DirectionRTL}}
-		for tr, r := range s.ShapeRuns(text, lf, runs, WithOrigins()) {
+		for tr, err := range s.ShapeRuns(text, lf, runs, WithOrigins()) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := tr.Run
 			if len(r.Origins) != r.Len() {
 				t.Fatalf("run %v: %d origins for %d glyphs", tr, len(r.Origins), r.Len())
 			}
@@ -199,7 +217,8 @@ func BenchmarkShapeRuns(b *testing.B) {
 	}
 	s := NewShaper()
 	n := 0
-	for _, r := range s.ShapeRuns(para, f, runs) {
+	for sr, err := range s.ShapeRuns(para, f, runs) {
+		r := mustRun(b, sr, err)
 		n += r.Len()
 	}
 	if n == 0 {
@@ -208,8 +227,18 @@ func BenchmarkShapeRuns(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(para)))
 	for b.Loop() {
-		for _, r := range s.ShapeRuns(para, f, runs) {
+		for sr, err := range s.ShapeRuns(para, f, runs) {
+			r := mustRun(b, sr, err)
 			n += r.Len()
 		}
 	}
+}
+
+// mustRun returns the Run of a yielded ShapedRun, failing the test on an error.
+func mustRun(t testing.TB, sr ShapedRun, err error) *Run {
+	t.Helper()
+	if err != nil || sr.Run == nil {
+		t.Fatalf("ShapeRuns yielded %+v, %v", sr, err)
+	}
+	return sr.Run
 }
