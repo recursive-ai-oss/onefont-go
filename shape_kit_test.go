@@ -71,7 +71,7 @@ func (c *kitShapeCase) runes(dir string) ([]rune, error) {
 // HarfBuzz's recorded output. ONEFONT_KIT names a kit checkout;
 // ONEFONT_KIT_GROUPS (comma separated) narrows the groups. It fails on any
 // miss in the groups latin, cjk, hebrew, arabic, mixed, variable,
-// variable-cff2, balinese, javanese, khmer, myanmar, thai, lao and tibetan,
+// variable-cff2, the synthetic groups, balinese, javanese, khmer, myanmar, thai, lao and tibetan,
 // and reports the others. ONEFONT_KIT_VERBOSE logs every miss.
 func TestKitShape(t *testing.T) {
 	root := os.Getenv("ONEFONT_KIT")
@@ -80,7 +80,8 @@ func TestKitShape(t *testing.T) {
 	}
 	// Groups whose shaper is written must match; the others are only reported.
 	gate := map[string]bool{"latin": true, "cjk": true, "hebrew": true, "arabic": true, "mixed": true, "variable": true, "variable-cff2": true,
-		"balinese": true, "javanese": true, "batak": true, "kharoshthi": true, "khmer": true, "myanmar": true, "thai": true, "lao": true, "tibetan": true}
+		"balinese": true, "javanese": true, "batak": true, "kharoshthi": true, "chakma": true, "cham": true, "grantha": true, "sundanese": true, "khmer": true, "myanmar": true, "thai": true, "lao": true, "tibetan": true,
+		"synthetic-cff2": true, "synthetic-cff2-fdselect4": true, "synthetic-glyf": true, "synthetic-glyf-nohvar": true}
 	groups, _ := filepath.Glob(filepath.Join(root, "suites", "shape", "*"))
 	want := map[string]bool{}
 	if g := os.Getenv("ONEFONT_KIT_GROUPS"); g != "" {
@@ -93,6 +94,11 @@ func TestKitShape(t *testing.T) {
 	var run Run
 	for _, gdir := range groups {
 		group := filepath.Base(gdir)
+		if group == "robust" {
+			// Hostile fonts and runs carry no expected glyphs; the kit's robust
+			// mode judges them through the adapter.
+			continue
+		}
 		if len(want) > 0 && !want[group] {
 			continue
 		}

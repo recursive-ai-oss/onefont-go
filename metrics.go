@@ -30,7 +30,12 @@ type Metrics struct {
 	ItalicAngle        float64 // post.italicAngle in degrees, counter-clockwise from the vertical
 	IsFixedPitch       bool    // post.isFixedPitch is nonzero
 	UseTypoMetrics     bool    // OS/2.fsSelection bit 7
-	IsItalic, IsBold   bool    // OS/2.fsSelection bits 0 and 5, else head.macStyle
+	// IsBold is true when OS/2.fsSelection bit 5 or head.macStyle bit 0 is
+	// set, or the font has an OS/2 table whose usWeightClass is 600 or more.
+	// IsItalic is true when OS/2.fsSelection bit 0 (italic) or bit 9
+	// (oblique) or head.macStyle bit 1 is set. They are the font's own
+	// fields: an instance of a variable font is as bold as the font is.
+	IsItalic, IsBold bool
 }
 
 // Metrics reads the metric fields from head, hhea, OS/2 and post. It is cheap
@@ -47,7 +52,8 @@ func (f *Face) Metrics() Metrics {
 		m.SubscriptYOffset, m.SuperscriptYOffset = i16(o, 16), i16(o, 24)
 		m.StrikeoutSize, m.StrikeoutPosition = i16(o, 26), i16(o, 28)
 		sel := u16(o, 62)
-		m.IsItalic, m.IsBold = sel&1 != 0, sel&0x20 != 0
+		m.IsItalic = m.IsItalic || sel&0x201 != 0
+		m.IsBold = m.IsBold || sel&0x20 != 0 || m.Weight >= 600
 		m.UseTypoMetrics = sel&0x80 != 0
 		m.TypoAscent, m.TypoDescent, m.TypoLineGap = i16(o, 68), i16(o, 70), i16(o, 72)
 		m.WinAscent, m.WinDescent = u16(o, 74), u16(o, 76)
