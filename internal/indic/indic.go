@@ -16,6 +16,7 @@ import (
 	"recursiveai.org/go/onefont/internal/shapeprep"
 	"recursiveai.org/go/onefont/internal/shaping"
 	"recursiveai.org/go/onefont/internal/ucd"
+	"slices"
 )
 
 // New returns an Indic shaper.
@@ -148,6 +149,7 @@ func (s *Shaper) Behavior() shaping.Behavior {
 // reordering class and the syllable number for Setup.
 func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
 	s.normalize(c, t)
+	s.splitInvalidPairs(t)
 	cats, _, sylls := s.an.Analyze(t.Runes)
 	_ = cats
 	n := len(t.Runes)
@@ -289,4 +291,43 @@ func composeNukta(a, b rune) (rune, bool) {
 		return 0, false
 	}
 	return r, true
+}
+
+// splitInvalidPairs puts a dotted circle before a vowel sign that cannot
+// follow the independent vowel (or the letter that takes no signs) before
+// it, so the sign starts a broken cluster of its own.
+func (s *Shaper) splitInvalidPairs(t *shaping.Text) {
+	need := false
+	for i := 0; i+1 < len(t.Runes); i++ {
+		if badPair(t.Runes[i], t.Runes[i+1]) {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return
+	}
+	s.runes, s.src = s.runes[:0], s.src[:0]
+	for i, r := range t.Runes {
+		if i > 0 && badPair(t.Runes[i-1], r) {
+			s.runes, s.src = append(s.runes, 0x25CC), append(s.src, t.Src[i])
+		}
+		s.runes, s.src = append(s.runes, r), append(s.src, t.Src[i])
+	}
+	t.Runes, s.runes = s.runes, t.Runes
+	t.Src, s.src = s.src, t.Src
+}
+
+func badPair(base, sign rune) bool {
+	if base < 0x900 || base > 0xDFF {
+		return false
+	}
+	if noSignBases[base] {
+		switch c, _ := shapeprep.IndicCategory(sign); c {
+		case shapeprep.IndicMatra, shapeprep.IndicNukta, shapeprep.IndicModifier, shapeprep.IndicVedic, shapeprep.IndicHalant:
+			return true
+		}
+		return false
+	}
+	return slices.Contains(vowelPairs[base], sign)
 }
