@@ -115,7 +115,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			}
 			cand = i
 			if cfg.blwfPostOnly {
-				setPos(b, i, posPostC)
+				setPos(b, i, posFinalC)
 			}
 		} else if start < i && cat(b, i) == catZWJ && cat(b, i-1) == catH {
 			zwjStop = true
@@ -263,6 +263,8 @@ func (s *Shaper) sortSyllable(b *otlayout.Buffer, start, end int) {
 	s.tmp8 = permuteGeneric(s.tmp8, b.Syllable, start, s.order)
 	s.tmp16 = permuteGeneric(s.tmp16, b.LigID, start, s.order)
 	s.tmp8 = permuteGeneric(s.tmp8, b.LigComp, start, s.order)
+	// Glyphs that changed places must share a cluster.
+	b.MergeClusters(start, end)
 }
 
 func permute32(tmp *[]uint32, a []uint32, start int, order []int32) {

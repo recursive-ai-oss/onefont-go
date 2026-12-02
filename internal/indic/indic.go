@@ -211,7 +211,16 @@ func (s *Shaper) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buff
 	}
 	s.m = masks{rphf: mk("rphf"), pref: mk("pref"), blwf: mk("blwf"), abvf: mk("abvf"), half: mk("half"),
 		pstf: mk("pstf"), cjct: mk("cjct"), akhn: mk("akhn"), init: mk("init")}
+	space := uint32(0)
+	if c.Glyph != nil {
+		space = c.Glyph(' ')
+	}
 	for i := range b.ID {
+		// A face without a no-break space shows its space (the usual
+		// placeholder base for a lone vowel sign).
+		if b.ID[i] == 0 && b.Cp[i] == 0xA0 {
+			b.ID[i] = space
+		}
 		if i < len(s.cat) {
 			b.Props[i] = withInfo(b.Props[i], s.cat[i], s.pos[i])
 			b.Syllable[i] = s.syl[i]
