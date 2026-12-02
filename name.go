@@ -23,7 +23,8 @@ const (
 	NameWWSSubfamily  NameID = 22
 )
 
-// Platform IDs of name and cmap records.
+// Platform IDs of name records (OpenType name table, platformID), as in
+// [NameRecord.Platform].
 const (
 	PlatformUnicode   = 0
 	PlatformMacintosh = 1

@@ -12,10 +12,11 @@
 // a [Segmenter], split it over a [FallbackChain]. The happy path is built
 // from those pieces and needs one call each:
 //
-//	face, err := onefont.Parse(data)
-//	run, err := onefont.Shape("Hello", face)            // glyphs, clusters, advances
-//	for sr, err := range onefont.ShapeText(text, chain) // bidi + fallback, visual order
-//	for b := range onefont.LineBreaks(text)             // line break opportunities
+//	face, err := onefont.Parse(data)                     // see [Parse]
+//	run, err := onefont.Shape("Hello", face)             // see [Shape]
+//	for sr, err := range onefont.ShapeText(text, chain)  // see [ShapeText]
+//	for b := range onefont.LineBreaks(text)              // see [LineBreaks]
+//	path, err := face.GlyphPath(face.GlyphIndex('A'))    // see [Face.GlyphPath]
 //
 // # Fonts
 //
