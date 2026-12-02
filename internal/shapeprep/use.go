@@ -239,7 +239,7 @@ func consMod(p Position) UseCat {
 const (
 	useCM   = `<CMAbv>*<CMBlw>*`
 	useBase = `(?:[<R><CS>])?[<B><GB>]<VS>?` + `[<ZWJ><ZWNJ><CGJ>]?`
-	useTail = `<MPre>?<MAbv>?<MBlw>?<MPst>?<VPre>*<VAbv>*<VBlw>*<VPst>*<VMPre>*<VMAbv>*<VMBlw>*<VMPst>*` +
+	useTail = `<MPre>?<MAbv>?<MBlw>?<MPst>?(?:<VPre>|<VAbv>|<VBlw>|<VPst>)*<VMPre>*<VMAbv>*<VMBlw>*<VMPst>*` +
 		`<FAbv>*<FBlw>*<FPst>*<FM>?`
 	useStack = `(?:(?:<H><B><VS>?|<SUB>)` + useCM + `)*`
 )
@@ -252,7 +252,7 @@ var useGrammar = func() *grammar {
 	endJ := `[<ZWJ><ZWNJ>]?`
 	std := useBase + useCM + useStack
 	return compile(m,
-		[]SyllableKind{KindConsonant, KindConsonant, KindNumber, KindSymbol, KindNonCluster, KindNonCluster},
+		[]SyllableKind{KindConsonant, KindConsonant, KindNumber, KindSymbol, KindNonCluster, KindNonCluster, KindBroken},
 		[]string{
 			std + useTail + endJ,
 			std + `(?:<H>|<RK>)` + endJ,
@@ -260,6 +260,9 @@ var useGrammar = func() *grammar {
 			`[<S><GB>]<VS>?<CMAbv>*<CMBlw>*`,
 			`[<IND><O><Rsv><WJ>]<VS>?`,
 			`<VS>`,
+			// A cluster without a base: the marks that follow in the order
+			// of a standard cluster share the dotted circle the first one gets.
+			`(?:[<R><CS>])?` + useCM + useStack + useTail,
 		})
 }()
 
@@ -287,6 +290,9 @@ func (a *USEAnalyzer) Analyze(text []rune) (cats []UseCat, syllables []Syllable)
 	}
 	for i := 0; i < len(text); {
 		n, kind := useGrammar.next(a.letters[i:], isMark(text[i]))
+		if kind == KindBroken && n == 1 && !isMark(text[i]) {
+			kind = KindNonCluster // a lone repha letter or stacker is not a mark
+		}
 		a.sylls = append(a.sylls, Syllable{i, i + n, kind})
 		i += n
 	}

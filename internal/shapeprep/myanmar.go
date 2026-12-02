@@ -109,11 +109,11 @@ var myanmarGrammar = compile(nil,
 		// [K] <C | IV | D | GB> [VS] {H <C | IV> [VS]} H
 		`(?:` + myanmarK + `)?` + myanmarBase + `(?:H[CkI]v?)*H`,
 		// [K] base ... [J]
-		`(?:` + myanmarK + `)?` + myanmarBase + myanmarBody + `[ZJ]?`,
+		`(?:` + myanmarK + `)?` + myanmarBase + myanmarBody + `J?`,
 		// A kinzi without a base after it.
 		myanmarK,
 		// Marks without a base, after an optional joiner that was not part of the previous cluster.
-		`[ZJ]?[HsABypurwhdtTVu]+`,
+		`J?[HsABypurwhdtTVu]+`,
 	})
 
 // MyanmarAnalyzer splits text into Myanmar syllables. The zero value is
