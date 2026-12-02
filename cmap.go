@@ -1,6 +1,9 @@
 package onefont
 
-import "sort"
+import (
+	"sort"
+	"sync/atomic"
+)
 
 // cmapTable is the subtable chosen at load for Unicode lookups, plus the
 // format 14 subtable when the font has one.
@@ -100,6 +103,28 @@ func validSubtable(s []byte, format int) bool {
 // values and supplementary-plane code points when only a BMP subtable
 // exists.
 func (f *Face) GlyphIndex(r rune) GlyphID {
+	if uint32(r) < 0x10000 {
+		// Basic Multilingual Plane: answered from a 256-code-point page that
+		// is built on first use, so a text costs one table search per page
+		// rather than one per character.
+		c := f.cmapCache.Load()
+		if c == nil && f.cmapCold.Add(1) <= cmapColdLookups {
+			// A face that is parsed to look up a character or two never
+			// builds a page.
+			return f.glyphIndexSlow(r)
+		}
+		if c != nil {
+			if p := c[r>>8].Load(); p != nil {
+				return GlyphID(p[r&0xFF])
+			}
+		}
+		return GlyphID(f.cmapPage(int(r >> 8))[r&0xFF])
+	}
+	return f.glyphIndexSlow(r)
+}
+
+// glyphIndexSlow reads the subtable itself.
+func (f *Face) glyphIndexSlow(r rune) GlyphID {
 	if r < 0 || r > 0x10FFFF {
 		return 0
 	}
@@ -108,6 +133,35 @@ func (f *Face) GlyphIndex(r rune) GlyphID {
 		g = f.cmap.lookup(0xF000 + int(r))
 	}
 	return GlyphID(g)
+}
+
+// cmapColdLookups is how many lookups a face answers from the subtable before
+// it starts building pages.
+const cmapColdLookups = 16
+
+// cmapPages caches the glyphs of BMP code points, 256 at a time. Pages are
+// filled on demand and never change afterwards; two goroutines that fill the
+// same page build equal copies, and either may win. The most a face holds is
+// 128 KiB.
+type cmapPages [256]atomic.Pointer[[256]uint16]
+
+func (f *Face) cmapPage(hi int) *[256]uint16 {
+	pages := f.cmapCache.Load()
+	if pages == nil {
+		pages = new(cmapPages)
+		if !f.cmapCache.CompareAndSwap(nil, pages) {
+			pages = f.cmapCache.Load()
+		}
+	}
+	if p := pages[hi].Load(); p != nil {
+		return p
+	}
+	p := new([256]uint16)
+	for i := range p {
+		p[i] = uint16(f.glyphIndexSlow(rune(hi<<8 | i)))
+	}
+	pages[hi].Store(p)
+	return p
 }
 
 func (c *cmapTable) lookup(r int) int {
@@ -131,7 +185,17 @@ func (c *cmapTable) lookup(r int) int {
 		// Groups are sorted by start code; find the last group starting at or
 		// before r and test its end.
 		n := u32(s, 12)
-		i := sort.Search(n, func(i int) bool { return u32(s, 16+12*i) > r })
+		// Written out rather than with sort.Search: it runs once per character.
+		lo, hi := 0, n
+		for lo < hi {
+			m := int(uint(lo+hi) >> 1)
+			if u32(s, 16+12*m) > r {
+				hi = m
+			} else {
+				lo = m + 1
+			}
+		}
+		i := lo
 		if i == 0 {
 			return 0
 		}
@@ -158,9 +222,22 @@ func lookup4(s []byte, r int) int {
 	}
 	segs := u16(s, 6) / 2
 	// Arrays: endCode at 14, then a pad, startCode, idDelta, idRangeOffset.
+	// validSubtable checked that all four lie inside s, so the slices below
+	// need no further checks; the binary search is written out because this
+	// runs once per character.
 	endOff, startOff := 14, 16+2*segs
 	deltaOff, rangeOff := startOff+2*segs, startOff+4*segs
-	i := sort.Search(segs, func(i int) bool { return u16(s, endOff+2*i) >= r })
+	end := s[endOff : endOff+2*segs]
+	lo, hi := 0, segs
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if int(end[2*m])<<8|int(end[2*m+1]) >= r {
+			hi = m
+		} else {
+			lo = m + 1
+		}
+	}
+	i := lo
 	if i == segs {
 		return 0
 	}

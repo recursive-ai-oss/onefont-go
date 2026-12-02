@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"math"
+	"sync"
 
 	"recursiveai.org/go/onefont/internal/varstore"
 )
@@ -101,10 +102,17 @@ const (
 	dictFDSelect    = 1237
 )
 
+var dictArgs = sync.Pool{New: func() any { return new([513]float64) }}
+
 // walkDict calls fn for each operator with its operands. Operand stacks are
 // limited to 48 entries as the specification says.
 func walkDict(b []byte, fn func(op int, args []float64)) error {
-	var args [513]float64 // CFF2 allows 513 operands; CFF 48
+	// CFF2 allows 513 operands, CFF 48. The slice goes to fn, so a local
+	// array would move to the heap on every call (4 KiB each): keep the
+	// stacks in a pool.
+	ap := dictArgs.Get().(*[513]float64)
+	defer dictArgs.Put(ap)
+	args := ap[:]
 	n := 0
 	for i := 0; i < len(b); {
 		c := int(b[i])
