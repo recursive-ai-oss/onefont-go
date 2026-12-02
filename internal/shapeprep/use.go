@@ -239,7 +239,7 @@ func consMod(p Position) UseCat {
 const (
 	useCM   = `<CMAbv>*<CMBlw>*`
 	useBase = `(?:[<R><CS>])?[<B><GB>]<VS>?` + `[<ZWJ><ZWNJ><CGJ>]?`
-	useTail = `<MPre>?<MAbv>?<MBlw>?<MPst>?(?:<VPre>|<VAbv>|<VBlw>|<VPst>)*<VMPre>*<VMAbv>*<VMBlw>*<VMPst>*` +
+	useTail = `<MPre>?<MAbv>?<MBlw>?<MPst>?<VPre>*<VAbv>*<VBlw>*<VPst>*<VMPre>*<VMAbv>*<VMBlw>*<VMPst>*` +
 		`<FAbv>*<FBlw>*<FPst>*<FM>?`
 	useStack = `(?:(?:<H><B><VS>?|<SUB>)` + useCM + `)*`
 )
@@ -270,9 +270,15 @@ var useGrammar = func() *grammar {
 // The zero value is ready to use; it keeps buffers between calls and is not
 // safe for concurrent use.
 type USEAnalyzer struct {
-	letters []byte
-	cats    []UseCat
-	sylls   []Syllable
+	// BelowFirst makes vowels below the base come before vowels above it in
+	// a cluster. HarfBuzz black-box output shows that order for Chakma and
+	// Cham, where a below vowel followed by an above one is one cluster and
+	// the reverse starts a new, broken, cluster; other scripts take the
+	// document's above-then-below order.
+	BelowFirst bool
+	letters    []byte
+	cats       []UseCat
+	sylls      []Syllable
 }
 
 // Analyze splits text into USE clusters following Microsoft's USE document
@@ -285,6 +291,14 @@ func (a *USEAnalyzer) Analyze(text []rune) (cats []UseCat, syllables []Syllable)
 	a.letters, a.cats, a.sylls = a.letters[:0], a.cats[:0], a.sylls[:0]
 	for _, r := range text {
 		c := UseCategory(r)
+		if a.BelowFirst {
+			switch c {
+			case UseVAbv:
+				c = UseVBlw
+			case UseVBlw:
+				c = UseVAbv
+			}
+		}
 		a.letters = append(a.letters, useLetter(c))
 		a.cats = append(a.cats, c)
 	}
