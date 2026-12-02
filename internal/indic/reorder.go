@@ -1,8 +1,6 @@
 package indic
 
 import (
-	"fmt"
-	"os"
 	"slices"
 
 	"recursiveai.org/go/onefont/internal/otlayout"
@@ -131,6 +129,9 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 		// Kannada: Ra, halant, ZWJ and a consonant with a below-base form.
 		// The Ra stays the base and the form is made after it.
 		base, hasReph = start, false
+		// The joiner goes before the halant, so the form made from the halant
+		// and the consonant stays clear of it.
+		moveGlyph(b, start+2, start+1)
 	} else if !found && cand >= 0 {
 		base = cand
 	} else if !found && zwjStop {
@@ -221,12 +222,6 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 	post := s.m.blwf | s.m.abvf | s.m.pstf
 	for j := base + 1; j < end; j++ {
 		b.Mask[j] |= post
-	}
-	if os.Getenv("DBGI") != "" {
-		for j := start; j < end; j++ {
-			fmt.Printf("  [%d] id=%d cat=%d pos=%d mask=%x\n", j, b.ID[j], cat(b, j), pos(b, j), b.Mask[j])
-		}
-		fmt.Printf("  masks %+v base=%d hasReph=%v\n", s.m, base, hasReph)
 	}
 	// A ZWNJ stops the half forms of the consonants before it.
 	for j := start + 1; j < end; j++ {

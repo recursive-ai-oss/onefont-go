@@ -91,6 +91,10 @@ func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	has := func(t otlayout.Tag) bool {
 		return otlayout.HasFeature(c.GSUB, t, c.ScriptTags, c.LangTags) || otlayout.HasFeature(c.GPOS, t, c.ScriptTags, c.LangTags)
 	}
+	if s.cfg.virama == 0x0DCA {
+		// Sinhala marks lose their advance before attachments are resolved.
+		pb.SetZeroMarkAdvances(otlayout.ZeroMarksLate)
+	}
 	const manual = otlayout.FeatureManualZWJ | otlayout.FeatureManualZWNJ
 	add := func(t otlayout.Tag, flags otlayout.FeatureFlags) {
 		if has(t) {
@@ -148,6 +152,7 @@ func (s *Shaper) Behavior() shaping.Behavior {
 // circle on each broken one. Per character it records the category, the
 // reordering class and the syllable number for Setup.
 func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
+	s.cfg = configFor(c.Script)
 	s.normalize(c, t)
 	s.splitInvalidPairs(t)
 	cats, _, sylls := s.an.Analyze(t.Runes)
@@ -164,12 +169,18 @@ func (s *Shaper) Prepare(c *shaping.Context, t *shaping.Text) {
 			sylls[k+1].Start = sy.Start
 			continue
 		}
+		kind := sy.Kind
+		// Sinhala: signs that follow a letter of another script are shown
+		// on their own, with no dotted circle.
+		if kind == shapeprep.KindBroken && s.cfg.virama == 0x0DCA && k > 0 && sylls[k-1].Kind == shapeprep.KindNonCluster {
+			kind = shapeprep.KindNonCluster
+		}
 		var syn uint8
-		if sy.Kind != shapeprep.KindNonCluster {
+		if kind != shapeprep.KindNonCluster {
 			serial = serial%254 + 1
 			syn = serial
 		}
-		if sy.NeedsDottedCircle() {
+		if kind == shapeprep.KindBroken {
 			s.runes = append(s.runes, 0x25CC)
 			s.src = append(s.src, t.Src[sy.Start])
 			cat, pos := charProps(0x25CC)
