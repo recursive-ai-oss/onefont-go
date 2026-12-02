@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"iter"
+	"sort"
 
 	"recursiveai.org/go/onefont/internal/segment"
 )
@@ -25,7 +26,8 @@ type LineBreak = segment.Break
 // does, so every invalid byte is a rune of its own. At most 2³¹−1 runes of a
 // text are processed.
 type Segmenter struct {
-	s segment.Segmenter
+	s    segment.Segmenter
+	next []int // breaks found for the Next methods, reused between calls
 }
 
 // AppendGraphemeBreaks appends to dst the extended grapheme cluster
@@ -70,6 +72,55 @@ func (g *Segmenter) AppendSentenceBreaks(dst []int, text string) []int {
 // reporting rune indices.
 func (g *Segmenter) AppendSentenceBreaksRunes(dst []int, text []rune) []int {
 	return g.s.Sentences(dst, text)
+}
+
+// NextWordBreak returns the first word boundary of text (as
+// [Segmenter.AppendWordBreaks] finds them) after the byte offset after, or
+// len(text) when there is none: after is the last boundary or beyond it.
+// Pass a boundary of the text (0, len(text), or an offset from the breaks);
+// for an offset inside a segment the result is the segment's end, which is
+// not the end of the segment that starts there.
+//
+// Each call looks at the whole text, because a word boundary can depend on
+// text far on either side of it; to walk a long text, take its breaks once
+// with [Segmenter.AppendWordBreaks] or [WordBreaks] instead of calling this
+// for each.
+func (g *Segmenter) NextWordBreak(text string, after int) int {
+	g.next = g.AppendWordBreaks(g.next[:0], text)
+	return nextAfter(g.next, after, len(text))
+}
+
+// NextWordBreakRunes is [Segmenter.NextWordBreak] for runes, taking and
+// returning rune indices.
+func (g *Segmenter) NextWordBreakRunes(text []rune, after int) int {
+	g.next = g.AppendWordBreaksRunes(g.next[:0], text)
+	return nextAfter(g.next, after, len(text))
+}
+
+// NextSentenceBreak returns the first sentence boundary of text (as
+// [Segmenter.AppendSentenceBreaks] finds them) after the byte offset after,
+// or len(text) when there is none. It looks at the whole text on each call;
+// see [Segmenter.NextWordBreak].
+func (g *Segmenter) NextSentenceBreak(text string, after int) int {
+	g.next = g.AppendSentenceBreaks(g.next[:0], text)
+	return nextAfter(g.next, after, len(text))
+}
+
+// NextSentenceBreakRunes is [Segmenter.NextSentenceBreak] for runes, taking
+// and returning rune indices.
+func (g *Segmenter) NextSentenceBreakRunes(text []rune, after int) int {
+	g.next = g.AppendSentenceBreaksRunes(g.next[:0], text)
+	return nextAfter(g.next, after, len(text))
+}
+
+// nextAfter returns the first element of the increasing list breaks that is
+// greater than after, or end when there is none.
+func nextAfter(breaks []int, after, end int) int {
+	i := sort.SearchInts(breaks, after+1)
+	if i == len(breaks) {
+		return end
+	}
+	return breaks[i]
 }
 
 // AppendLineBreaks appends to dst the line break opportunities of text (UAX
