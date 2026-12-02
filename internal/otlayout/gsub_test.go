@@ -207,16 +207,18 @@ func TestGSUBChain(t *testing.T) {
 }
 
 func TestGSUBContextLengthChange(t *testing.T) {
-	// Lookup 0 splits glyph 2 into 20 21; lookup 1 then rewrites glyph 3,
-	// which sits after it, through a later record. The record's position
-	// must follow the inserted glyph.
+	// Lookup 0 splits glyph 2 into 20 21; lookup 1 rewrites glyph 3 through
+	// a later record. Records name positions of the run as it then stands:
+	// the glyph the first lookup added takes the next index, so the second
+	// record reaches it (glyph 21, which lookup 1 leaves alone) and glyph 3
+	// is untouched.
 	mult := asm([]any{1, ref(0), 1, ref(1)}, cov1(2), be(2, 20, 21))
 	l0 := testLookup{2, 0, 0, [][]byte{mult}}
 	l1 := testLookup{1, 0, 0, [][]byte{single1(30, 3)}}
 	rule := append(be(3, 2, 2, 3), be(1, 0, 2, 1)...)
 	ctxSub := asm([]any{1, ref(0), 1, ref(1)}, cov1(1), asm([]any{1, ref(0)}, rule))
 	b := shapeGSUB(t, nil, one("test", 2), []testLookup{l0, l1, {5, 0, 0, [][]byte{ctxSub}}}, 0, 1, 2, 3, 4)
-	expect(t, "ids", ids(b), []uint32{0, 1, 20, 21, 33, 4})
+	expect(t, "ids", ids(b), []uint32{0, 1, 20, 21, 3, 4})
 }
 
 func TestGSUBReverseChain(t *testing.T) {
@@ -260,6 +262,46 @@ func TestGSUBStagesAndOrder(t *testing.T) {
 	if paused != 1 {
 		t.Errorf("pause called %d times", paused)
 	}
+}
+
+func TestGSUBContextGrowThenIndex(t *testing.T) {
+	// Glyphs 1 2 match; the records are (0: 1 -> 1 1) and (1: 2 -> 22). The
+	// first record grows the run, and index 1 then names the glyph it added,
+	// not the original second glyph.
+	dup := asm([]any{1, ref(0), 1, ref(1)}, cov1(1), be(2, 1, 1))
+	to22 := single2([]int{2}, []int{22})
+	rule := append(be(2, 2, 2), be(0, 0, 1, 1)...)
+	ctx := asm([]any{1, ref(0), 1, ref(1)}, cov1(1), asm([]any{1, ref(0)}, rule))
+	b := shapeGSUB(t, nil, one("test", 2), []testLookup{{2, 0, 0, [][]byte{dup}}, {1, 0, 0, [][]byte{to22}}, {5, 0, 0, [][]byte{ctx}}}, 1, 2)
+	expect(t, "ids", ids(b), []uint32{1, 1, 2})
+}
+
+func TestGSUBMarkLigatureMergesSkippedClusters(t *testing.T) {
+	// Marks 50 and 51 form a ligature with the base 1 skipped between them
+	// (IgnoreBaseGlyphs): the skipped glyph joins the ligature's cluster.
+	gdef := gdefTable(cls2(1, 1, 1, 50, 51, 3), nil)
+	b := shapeGSUB(t, gdef, one("liga", 0), []testLookup{{4, 0x2, 0, [][]byte{ligSub(50, []int{9, 51})}}}, 50, 1, 51)
+	expect(t, "ids", ids(b), []uint32{9, 1})
+	expect(t, "clusters", clusters(b), []uint32{0, 0})
+}
+
+func TestMarkFilteringSetWithoutGDEF(t *testing.T) {
+	// A font with no GDEF has no mark sets: a lookup flagged to use one
+	// processes marks as if the flag were clear, so the mark between the
+	// components blocks the ligature. Marks come from the properties a
+	// shaper set from the characters.
+	tbl, _ := ParseTable(layoutTable(one("liga", 0), []testLookup{{4, 0x10, 0, [][]byte{ligSub(1, []int{9, 2})}}}), false)
+	pb := NewPlanBuilder(tbl, nil, nil, []Tag{TagOf("DFLT")}, nil)
+	pb.EnableFeature(TagOf("liga"))
+	p := pb.Build(nil)
+	b := &Buffer{}
+	b.Add('a', 1, 0)
+	b.Add(0x300, 50, 1)
+	b.Add('b', 2, 2)
+	b.Props[1] = PropMark
+	b.SetMask(p.GlobalMask())
+	p.ApplyGSUB(b)
+	expect(t, "ids", ids(b), []uint32{1, 50, 2})
 }
 
 // Backtrack and lookahead glyphs are not held to the feature's mask: a

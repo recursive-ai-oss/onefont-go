@@ -3,6 +3,7 @@ package onefont
 import (
 	"encoding/binary"
 	"errors"
+	"recursiveai.org/go/onefont/internal/otlayout"
 	"reflect"
 	"strings"
 	"testing"
@@ -316,4 +317,57 @@ func (zMapper) GlyphIndex(r rune) GlyphID {
 		return 1
 	}
 	return 0
+}
+
+// A zero-value Shaper works, and agrees with one from NewShaper over reuse:
+// its glyph callbacks belong to the Shaper itself, not to a discarded copy.
+func TestZeroShaperAgreesWithNewShaper(t *testing.T) {
+	f := ligatureFont(t)
+	var zero Shaper
+	fresh := NewShaper()
+	var a, b Run
+	for _, text := range []string{"AB", "A", "ABAB", "xAB", "AB"} {
+		if err := zero.Shape(&a, text, f); err != nil {
+			t.Fatal(err)
+		}
+		if err := fresh.Shape(&b, text, f); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(a, b) {
+			t.Errorf("%q: zero Shaper %+v, NewShaper %+v", text, a, b)
+		}
+	}
+	// The ligature formed, so the coverage callback saw this face.
+	if err := zero.Shape(&a, "AB", f); err != nil || !reflect.DeepEqual(a.Glyphs, []GlyphID{6}) {
+		t.Errorf("zero Shaper glyphs %v (%v), want the ligature", a.Glyphs, err)
+	}
+	var zk Shaper
+	if got, want := zk.Kerning(f, 1, 2), NewShaper().Kerning(f, 1, 2); got != want {
+		t.Errorf("Kerning: zero Shaper %d, NewShaper %d", got, want)
+	}
+}
+
+// Without glyph classes in GDEF the shaper guesses them from the characters:
+// marks are marks and every other glyph a base, so a lookup flag that skips
+// bases or marks has something to test.
+func TestGuessedGlyphClasses(t *testing.T) {
+	f, _ := Parse(fonttest.TrueType())
+	s := NewShaper()
+	s.face = f
+	s.text.Runes = []rune{'A', 0x300}
+	s.text.Src = []int32{0, 1}
+	s.cluster = []uint32{0, 1}
+	s.buf.Reset()
+	s.mapGlyphs(false, true)
+	if p := s.buf.Props[0]; p&otlayout.PropBase == 0 || p&otlayout.PropMark != 0 {
+		t.Errorf("A props %#x, want base", p)
+	}
+	if p := s.buf.Props[1]; p&otlayout.PropMark == 0 || p&otlayout.PropBase != 0 {
+		t.Errorf("U+0300 props %#x, want mark", p)
+	}
+	s.buf.Reset()
+	s.mapGlyphs(false, false)
+	if p := s.buf.Props[0]; p&otlayout.PropBase != 0 {
+		t.Errorf("with GDEF classes the shaper leaves bases to GDEF, props %#x", p)
+	}
 }

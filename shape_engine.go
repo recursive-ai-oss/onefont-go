@@ -29,7 +29,8 @@ type planEntry struct {
 // same font, script, language and features reuses the lookup plan and the
 // buffers, and allocates nothing once they have grown to the text's size.
 //
-// A Shaper is not safe for concurrent use; use one per goroutine. The Run it
+// The zero Shaper is ready to use. A Shaper must not be copied after first
+// use, and is not safe for concurrent use; use one per goroutine. The Run it
 // fills belongs to the caller.
 type Shaper struct {
 	buf    otlayout.Buffer
@@ -56,10 +57,16 @@ type Shaper struct {
 // NewShaper returns a Shaper ready to use.
 func NewShaper() *Shaper {
 	s := &Shaper{}
+	s.init()
+	return s
+}
+
+// init binds the glyph callbacks to s itself. The zero Shaper calls it on
+// first use, so callbacks never belong to a discarded copy.
+func (s *Shaper) init() {
 	s.glyphFn = s.glyph
 	s.advanceFn = s.advance
 	s.coversFn = func(r rune) bool { return s.glyph(r) != 0 }
-	return s
 }
 
 func (s *Shaper) glyph(r rune) uint32 { return uint32(s.face.GlyphIndex(r)) }
@@ -80,7 +87,7 @@ func (s *Shaper) advance(g uint32) int32 {
 // lookup that would exceed one stops being applied.
 func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOption) error {
 	if s.glyphFn == nil {
-		*s = *NewShaper()
+		s.init()
 	}
 	s.params = shapeParams{features: s.params.features[:0]}
 	for _, o := range opts {
@@ -147,7 +154,7 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font ShapeFont) error {
 	b := &s.buf
 	b.Reset()
 	b.Dir = shapeDir
-	s.mapGlyphs(shapeDir == otlayout.RTL)
+	s.mapGlyphs(shapeDir == otlayout.RTL, !c.GDEF.HasGlyphClasses())
 	b.InitGlyphProps(c.GDEF)
 	b.SetMask(e.plan.GlobalMask())
 	sh.Setup(c, e.plan, b)
@@ -376,7 +383,7 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 // mapGlyphs fills the buffer from the prepared text: mirrored characters for
 // right-to-left runs, variation selectors folded into their base, and the
 // properties every shaper starts from.
-func (s *Shaper) mapGlyphs(rtl bool) {
+func (s *Shaper) mapGlyphs(rtl bool, guessClasses bool) {
 	b := &s.buf
 	rs := s.text.Runes
 	for i := 0; i < len(rs); i++ {
@@ -406,6 +413,10 @@ func (s *Shaper) mapGlyphs(rtl bool) {
 		}
 		if shaping.IsMark(r) {
 			p |= otlayout.PropMark
+		} else if guessClasses {
+			// Without glyph classes in GDEF every other character's glyph is
+			// taken for a base, so lookup flags that skip bases see them.
+			p |= otlayout.PropBase
 		}
 		b.Props[len(b.Props)-1] = p
 	}

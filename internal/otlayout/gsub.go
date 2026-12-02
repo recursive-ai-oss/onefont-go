@@ -188,7 +188,7 @@ func (c *ctx) ligate(gid uint32, pos *[maxContext]int, n int) {
 	lastNum := b.numComps(start)
 	comps := lastNum
 	b.ensureOut()
-	if isLig {
+	if isLig || isMarkLig {
 		old := in.Cluster[start]
 		mergeClusters(in.Cluster, start, start, pos[n-1]+1)
 		if lo := in.Cluster[start]; lo != old {
