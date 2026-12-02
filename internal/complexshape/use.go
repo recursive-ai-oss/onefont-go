@@ -46,6 +46,10 @@ func NewUSE() shaping.Shaper { return &USE{} }
 // Features adds the document's feature groups, in order.
 func (u *USE) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	tag := otlayout.TagOf
+	// Marks lose their advance before positioning, and the dist feature adds
+	// back the width of a mark glyph a font uses as a spacing sign (the
+	// document's "Positional feature application" note on dist).
+	pb.SetZeroMarkAdvances(otlayout.ZeroMarksEarly)
 	pb.EnableFeature(tag("rvrn"))
 	pb.AddPause(otlayout.GSUB, nil)
 	if c.Dir == otlayout.RTL {
@@ -75,6 +79,7 @@ func (u *USE) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 // clusters on their parts) and inserts a dotted circle before every cluster
 // that has no base.
 func (u *USE) Prepare(c *shaping.Context, t *shaping.Text) {
+	u.an.BelowFirst = belowFirst(c)
 	u.Default.Prepare(c, t)
 	u.splitVowels(c, t)
 	_, sylls := u.an.Analyze(t.Runes)
@@ -120,10 +125,17 @@ func (u *USE) splitVowels(c *shaping.Context, t *shaping.Text) {
 	u.swap(t, out, src)
 }
 
+// belowFirst reports whether the run's script orders below-base vowels before
+// above-base ones (see shapeprep.USEAnalyzer.BelowFirst).
+func belowFirst(c *shaping.Context) bool {
+	return c.Script == ucd.Script_Cakm || c.Script == ucd.Script_Cham
+}
+
 // Setup numbers the clusters and scopes rphf to the first three glyphs of
 // each ("Reordering group": feature application is scoped to the first three
 // glyphs in a cluster).
 func (u *USE) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buffer) {
+	u.an.BelowFirst = belowFirst(c)
 	_, sylls := u.an.Analyze(u.glyphText(b))
 	u.rphfBit = 0
 	if mask, shift, ok := plan.FeatureMask(otlayout.TagOf("rphf")); ok {
@@ -308,5 +320,23 @@ func (u *USE) reorder(b *otlayout.Buffer, s, e int) {
 		copy(u.res[pos+1:], u.res[pos:])
 		u.res[pos] = reph
 	}
-	u.permuter.apply(b, s, u.res)
+	if u.permuter.apply(b, s, u.res) && reph >= 0 {
+		// A moved reph ties the whole cluster to one cluster value, as in
+		// HarfBuzz's level 0 output.
+		b.MergeClusters(s, e)
+	}
+}
+
+// Behavior stops the engine from zeroing mark advances after positioning:
+// the plan zeroed them before, and dist may have restored some.
+func (u *USE) Behavior() shaping.Behavior { return shaping.KeepMarkAdvances }
+
+// Finish keeps a joiner glyph a lookup produced: a font may turn a ZWJ into a
+// visible form, and only a joiner left as it was is hidden by the engine.
+func (u *USE) Finish(c *shaping.Context, b *otlayout.Buffer) {
+	for i, p := range b.Props {
+		if p&otlayout.PropDefaultIgnorable != 0 && p&(otlayout.PropSubstituted|otlayout.PropLigated) != 0 {
+			b.Props[i] &^= otlayout.PropDefaultIgnorable
+		}
+	}
 }
