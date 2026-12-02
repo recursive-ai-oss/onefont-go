@@ -1,0 +1,197 @@
+package onefont
+
+import (
+	"errors"
+	"iter"
+	"sync"
+
+	"recursiveai.org/go/onefont/internal/otlayout"
+	"recursiveai.org/go/onefont/internal/ucd"
+)
+
+// ShapeFont is a font a text can be shaped with: a *Face, at its default
+// design, or an *Instance of a variable face, whose advances are those of
+// the instance. The interface is sealed; no other type implements it.
+type ShapeFont interface {
+	shapeFont() (*Face, *Instance)
+}
+
+func (f *Face) shapeFont() (*Face, *Instance) { return f, nil }
+func (i *Instance) shapeFont() (*Face, *Instance) {
+	if i == nil {
+		return nil, nil
+	}
+	return i.face, i
+}
+
+// ErrShape reports a shaping request that cannot be carried out: a missing
+// font, or a text too long to index. Fonts never make Shape fail: a font
+// without the tables a feature needs just shapes without that feature.
+var ErrShape = errors.New("onefont: cannot shape")
+
+// maxShapeText is the longest text, in bytes, one shaping call takes. Text
+// positions are kept in 32 bits.
+const maxShapeText = 1 << 30
+
+// Direction is the direction a run of text is shaped in.
+type Direction uint8
+
+// Directions for [WithDirection].
+const (
+	// DirectionAuto takes the direction of the first strong character of the
+	// text (UAX #9 rules P2 and P3), left to right when there is none.
+	DirectionAuto Direction = iota
+	DirectionLTR
+	DirectionRTL
+)
+
+// Feature is an OpenType feature setting: the four-character tag and a
+// value. Value 0 turns a feature off, 1 on; a larger value picks an
+// alternate for features that have them (salt=2).
+type Feature struct {
+	Tag   Tag
+	Value uint32
+}
+
+// ParseFeature reads a feature setting in the form hb-shape and CSS-like
+// tools use: "liga" or "+liga" (on), "-liga" (off), "kern=0", "salt=2", with
+// "on" and "off" accepted as values. Tags of fewer than four characters are
+// padded with spaces. Ranges such as "liga[3:5]" are not supported and give
+// an error.
+func ParseFeature(s string) (Feature, error) {
+	f, err := otlayout.ParseFeature(s)
+	if err != nil {
+		return Feature{}, err
+	}
+	return Feature{Tag: Tag(f.Tag), Value: f.Value}, nil
+}
+
+// shapeParams holds the options of one call.
+type shapeParams struct {
+	dir      Direction
+	script   string
+	language string
+	features []Feature
+}
+
+// ShapeOption configures a shaping call.
+type ShapeOption func(*shapeParams)
+
+// WithDirection sets the direction of the run. The default is
+// [DirectionAuto].
+func WithDirection(d Direction) ShapeOption { return func(p *shapeParams) { p.dir = d } }
+
+// WithScript sets the script by its ISO 15924 code ("Latn", "Arab", "Hebr";
+// case does not matter). The default, and the result of an unknown code, is
+// the script of the first character that has one (not Common or Inherited).
+// A run is shaped as one script; split mixed text first.
+func WithScript(code string) ShapeOption { return func(p *shapeParams) { p.script = code } }
+
+// WithLanguage sets the language as a BCP 47 tag ("tr", "zh-Hant", "sr-Cyrl").
+// It selects the font's language system for the lookups and so language
+// specific forms. The default is no language.
+func WithLanguage(tag string) ShapeOption { return func(p *shapeParams) { p.language = tag } }
+
+// WithFeatures sets features on top of the script's defaults. Later settings
+// of a tag replace earlier ones. Features the font does not have are
+// ignored.
+func WithFeatures(features ...Feature) ShapeOption {
+	return func(p *shapeParams) { p.features = append(p.features, features...) }
+}
+
+// GlyphInfo is one glyph of a [Run].
+type GlyphInfo struct {
+	Glyph GlyphID
+	// Cluster is the byte offset in the text of the first character the glyph
+	// stands for. See Run.
+	Cluster int
+	// AdvanceX and AdvanceY are the pen movement after the glyph, OffsetX and
+	// OffsetY where the glyph is drawn relative to the pen, y up, all in font
+	// units.
+	AdvanceX, AdvanceY, OffsetX, OffsetY int32
+}
+
+// Run is the result of shaping: the glyphs of a text in visual order, left
+// to right, as hb-shape prints them. For a right-to-left run that is the
+// reverse of logical order. The slices have equal length. A Run is reused by
+// passing it to [Shaper.Shape] again, which keeps its storage.
+//
+// Clusters follow HarfBuzz's default (monotone grapheme) level: a glyph's
+// cluster is the byte offset of the first character it stands for; the
+// glyphs one character splits into share its cluster; a ligature has the
+// cluster of its first component; a combining mark, or a zero width joiner,
+// has the cluster of the character before it. Clusters never increase from
+// left to right in a right-to-left run and never decrease in a left-to-right
+// run.
+type Run struct {
+	Glyphs   []GlyphID
+	Clusters []int
+	AdvanceX []int32
+	AdvanceY []int32
+	OffsetX  []int32
+	OffsetY  []int32
+
+	// Direction is the direction the run was shaped in, DirectionLTR or
+	// DirectionRTL, never DirectionAuto.
+	Direction Direction
+	// Script is the ISO 15924 code of the script the run was shaped as.
+	Script string
+}
+
+// Len returns the number of glyphs.
+func (r *Run) Len() int { return len(r.Glyphs) }
+
+// At returns glyph i. It panics when i is out of range, like indexing.
+func (r *Run) At(i int) GlyphInfo {
+	return GlyphInfo{r.Glyphs[i], r.Clusters[i], r.AdvanceX[i], r.AdvanceY[i], r.OffsetX[i], r.OffsetY[i]}
+}
+
+// All yields the glyphs left to right.
+func (r *Run) All() iter.Seq2[int, GlyphInfo] {
+	return func(yield func(int, GlyphInfo) bool) {
+		for i := range r.Glyphs {
+			if !yield(i, r.At(i)) {
+				return
+			}
+		}
+	}
+}
+
+// Width returns the sum of the horizontal advances, in font units.
+func (r *Run) Width() int {
+	w := 0
+	for _, a := range r.AdvanceX {
+		w += int(a)
+	}
+	return w
+}
+
+func (r *Run) reset() {
+	r.Glyphs, r.Clusters = r.Glyphs[:0], r.Clusters[:0]
+	r.AdvanceX, r.AdvanceY = r.AdvanceX[:0], r.AdvanceY[:0]
+	r.OffsetX, r.OffsetY = r.OffsetX[:0], r.OffsetY[:0]
+}
+
+var shaperPool = sync.Pool{New: func() any { return NewShaper() }}
+
+// Shape shapes text with font and returns the glyphs. Script and direction
+// are taken from the text unless [WithScript] and [WithDirection] say
+// otherwise. It uses a pooled [Shaper]; to shape many texts without
+// allocating, keep a Shaper and a Run and call [Shaper.Shape].
+//
+// Text is UTF-8; each invalid byte shapes as U+FFFD. The error is non-nil
+// only when font is nil or the text is longer than 1 GiB.
+func Shape(text string, font ShapeFont, opts ...ShapeOption) (*Run, error) {
+	s := shaperPool.Get().(*Shaper)
+	defer shaperPool.Put(s)
+	run := new(Run)
+	if err := s.Shape(run, text, font, opts...); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// blockedScript says whether code names no script a run is shaped as.
+func scriptShapable(s ucd.Script) bool {
+	return s != ucd.Script_Zzzz && s != ucd.Script_Zyyy && s != ucd.Script_Zinh
+}
