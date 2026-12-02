@@ -70,3 +70,11 @@ func BenchmarkShapeHebrew(b *testing.B) {
 	para := strings.Repeat("\u05d1\u05b0\u05bc\u05e8\u05b5\u05d0\u05e9\u05c1\u05b4\u05d9\u05ea \u05d1\u05b8\u05bc\u05e8\u05b8\u05d0 ", 20)
 	benchShape(b, f, para, WithScript("Hebr"), WithDirection(DirectionRTL))
 }
+
+// BenchmarkShapeArabic shapes a paragraph of Arabic with marks, which runs
+// the joining analysis and the mark reordering.
+func BenchmarkShapeArabic(b *testing.B) {
+	f := kitFace(b, "NotoSansArabic-Subset-Regular.ttf")
+	para := strings.Repeat("\u0628\u0650\u0633\u0652\u0645\u0650 \u0627\u0644\u0644\u0651\u064e\u0647\u0650 \u0627\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0646\u0650 ", 20)
+	benchShape(b, f, para, WithScript("Arab"), WithDirection(DirectionRTL))
+}

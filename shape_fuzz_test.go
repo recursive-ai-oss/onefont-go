@@ -40,9 +40,9 @@ func addShapeSeeds(f *testing.F) {
 	f.Add(fonttest.VariableTrueType(true), "AAB", byte(2))
 	f.Add(fonttest.CFF2(), "BA", byte(4))
 	if dir := os.Getenv("ONEFONT_KIT"); dir != "" {
-		for _, name := range []string{"NotoSans-Shaping-Subset.ttf", "NotoSansHebrew-Subset-Regular.ttf", "NotoSansCJK-Subset.otf"} {
+		for _, name := range []string{"NotoSans-Shaping-Subset.ttf", "NotoSansHebrew-Subset-Regular.ttf", "NotoSansCJK-Subset.otf", "NotoSansArabic-Subset-Regular.ttf"} {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", name)); err == nil {
-				f.Add(data, "Efficient fi \u05d0\u05b0\u05bc \u3042\u6f22 e\u0301\u0323", byte(0))
+				f.Add(data, "Efficient fi \u05d0\u05b0\u05bc \u3042\u6f22 e\u0301\u0323 \u0644\u0627\u064e\u0651\u0654", byte(1))
 			}
 		}
 	}
@@ -109,7 +109,7 @@ func TestShapeKitFonts(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(dir, "fonts", "*.[ot]t[fc]"))
 	texts := []string{
 		"Efficient office fi ffl AV To", "e\u0301\u0323 a\u0308\u0304", "\u05d0\u05b0\u05bc\u05c1 \u05d1\u05b7",
-		"\u0627\u0644\u0644\u0647 \u0628\u0633\u0645", "\u0915\u094d\u0937\u093f \u0930\u094d\u0915", "\u0e01\u0e33 \u0e48\u0e33", "\u1780\u17d2\u1798",
+		"\u0627\u0644\u0644\u0647 \u0628\u0633\u0645", "\u0644\u0627\u200d\u0644\u200c\u0627\u064e\u0651\u0654\u0655\u0640 \u0710\u0715\u0710\u07ca\u07cb", "\u0915\u094d\u0937\u093f \u0930\u094d\u0915", "\u0e01\u0e33 \u0e48\u0e33", "\u1780\u17d2\u1798",
 		"\u1000\u103c\u103a", "\u3042\u6f22\u5b57\uff21", "A\u200dB\u200cC", "\U0001F600\U0001F3FB\u200d\U0001F468", "\x00\x01\xff",
 	}
 	s := NewShaper()
