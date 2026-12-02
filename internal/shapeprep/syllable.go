@@ -1,9 +1,6 @@
 package shapeprep
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
 // SyllableKind says what kind of cluster a syllable is.
 type SyllableKind uint8
@@ -53,10 +50,11 @@ const maxSyllable = 512
 // grammar matches clusters over text written as one byte per character, each
 // byte the character's category letter. Each kind has its own pattern; the
 // longest match wins and ties go to the earlier kind, as in a scanner built
-// from the same patterns. The regexp package guarantees linear time.
+// from the same patterns. The matching is linear in the text it looks at.
 type grammar struct {
 	kinds []SyllableKind
-	res   []*regexp.Regexp
+	progs []nfaProg
+	pats  []string // the expanded patterns, for tests
 }
 
 // compile builds a grammar from patterns written with <Name> tokens, which
@@ -70,9 +68,8 @@ func compile(names map[string]string, kinds []SyllableKind, patterns []string) *
 		if strings.Contains(p, "<") {
 			panic("shapeprep: unexpanded token in pattern " + p)
 		}
-		re := regexp.MustCompile(`^(?:` + p + `)`)
-		re.Longest()
-		g.res = append(g.res, re)
+		g.progs = append(g.progs, compileNFA(p))
+		g.pats = append(g.pats, p)
 	}
 	return g
 }
@@ -85,11 +82,13 @@ func (g *grammar) next(cats []byte, mark bool) (int, SyllableKind) {
 		cats = cats[:maxSyllable]
 	}
 	best, bestKind := 0, KindNonCluster
-	for i, re := range g.res {
-		if loc := re.FindIndex(cats); loc != nil && loc[1] > best {
-			best, bestKind = loc[1], g.kinds[i]
+	s := nfaPool.Get().(*nfaScratch)
+	for i, pr := range g.progs {
+		if n := pr.longest(cats, s); n > best {
+			best, bestKind = n, g.kinds[i]
 		}
 	}
+	nfaPool.Put(s)
 	if best == 0 {
 		if mark {
 			return 1, KindBroken

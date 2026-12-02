@@ -77,7 +77,7 @@ func KhmerCategory(r rune) (KhmerCat, Position) {
 // out of order and starts a broken cluster. A COENG may end a syllable, with
 // or without a following ZWJ; a ZWNJ ends it and stands alone.
 const (
-	khmerTail     = `(?:Z?S)?[pl]?a?g*t?q?`
+	khmerTail     = `(?:Z?S)?[plagtq]*`
 	khmerNonEmpty = `(?:Z?S[pl]?a?g*t?q?|[pl]a?g*t?q?|ag*t?q?|g+t?q?|tq?|q)`
 	khmerSubs     = `(?:H(?:[CRV]|J)?)*`
 )
