@@ -37,6 +37,8 @@ const (
 // sources pins every input file of the release by SHA-256.
 var sources = map[string]string{
 	"BidiBrackets.txt":                     "dadbaf38a0d0246e5b805bf8725cb81b7c621f93d030595635f5ba2c2f179428",
+	"UnicodeData.txt":                      "2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c",
+	"DerivedNormalizationProps.txt":        "71fd6a206a2c0cdd41feb6b7f656aa31091db45e9cedc926985d718397f9e488",
 	"BidiMirroring.txt":                    "a2f16fb873ab4fcdf3221cb1a8a85a134ddd6ed03603181823ff5206af3741ce",
 	"extracted/DerivedBidiClass.txt":       "4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4",
 	"DerivedCoreProperties.txt":            "24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08",
@@ -617,5 +619,113 @@ func (g *generator) run() error {
 	if err := g.emitScriptExtensions(); err != nil {
 		return err
 	}
-	return g.emitBrackets()
+	if err := g.emitBrackets(); err != nil {
+		return err
+	}
+	return g.emitNormalization()
+}
+
+// emitNormalization writes Canonical_Combining_Class, the canonical
+// decomposition mappings and the primary composition pairs (canonical
+// decompositions of two characters that are not excluded from composition).
+// The excluded pairs in the Hebrew presentation forms block are kept apart:
+// shaping composes them even though normalization does not.
+func (g *generator) emitNormalization() error {
+	o := g.out("normalization_gen.go")
+	_, excl, err := g.readFile("DerivedNormalizationProps.txt", o)
+	if err != nil {
+		return err
+	}
+	excluded := map[rune]bool{}
+	for _, r := range excl {
+		if len(r.f) > 0 && r.f[0] == "Full_Composition_Exclusion" {
+			for c := r.lo; c <= r.hi; c++ {
+				excluded[c] = true
+			}
+		}
+	}
+	raw, err := g.fetch("UnicodeData.txt")
+	if err != nil {
+		return err
+	}
+	o.use("UnicodeData.txt")
+	ccc := make([]uint16, maxRune+1)
+	type decomp struct {
+		r  rune
+		to []rune
+	}
+	var decomps []decomp
+	for _, line := range strings.Split(string(raw), "\n") {
+		f := strings.Split(line, ";")
+		if len(f) < 6 {
+			continue
+		}
+		cp, err := strconv.ParseUint(f[0], 16, 32)
+		if err != nil {
+			return err
+		}
+		c, err := strconv.Atoi(f[3])
+		if err != nil {
+			return err
+		}
+		ccc[cp] = uint16(c)
+		if f[5] == "" || strings.HasPrefix(f[5], "<") {
+			continue
+		}
+		d := decomp{r: rune(cp)}
+		for _, h := range strings.Fields(f[5]) {
+			v, err := strconv.ParseUint(h, 16, 32)
+			if err != nil {
+				return err
+			}
+			d.to = append(d.to, rune(v))
+		}
+		decomps = append(decomps, d)
+	}
+	w := &o.body
+	emitTable(w, "cccTable", ccc, 8)
+	w.WriteString("var decompEntries = [...]decompEntry{\n")
+	var pool []rune
+	for _, d := range decomps {
+		fmt.Fprintf(w, "\t{0x%04X, %d, %d},\n", d.r, len(pool), len(d.to))
+		pool = append(pool, d.to...)
+	}
+	w.WriteString("}\n\nvar decompPool = [...]rune{")
+	for i, r := range pool {
+		if i%12 == 0 {
+			w.WriteString("\n")
+		}
+		fmt.Fprintf(w, "0x%04X, ", r)
+	}
+	w.WriteString("\n}\n\n")
+	var primary, hebrew []decomp
+	for _, d := range decomps {
+		if len(d.to) != 2 {
+			continue
+		}
+		switch {
+		case !excluded[d.r]:
+			primary = append(primary, d)
+		case d.r >= 0xFB1D && d.r <= 0xFB4F:
+			hebrew = append(hebrew, d)
+		}
+	}
+	for _, set := range []struct {
+		name string
+		ds   []decomp
+	}{{"composePairs", primary}, {"hebrewPairs", hebrew}} {
+		ds := set.ds
+		sort.Slice(ds, func(i, j int) bool {
+			if ds[i].to[0] != ds[j].to[0] {
+				return ds[i].to[0] < ds[j].to[0]
+			}
+			return ds[i].to[1] < ds[j].to[1]
+		})
+		fmt.Fprintf(w, "var %s = [...]composePair{\n", set.name)
+		for _, d := range ds {
+			fmt.Fprintf(w, "\t{0x%04X, 0x%04X, 0x%04X},\n", d.to[0], d.to[1], d.r)
+		}
+		w.WriteString("}\n\n")
+	}
+	return nil
 }
