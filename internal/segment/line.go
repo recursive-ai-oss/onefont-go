@@ -42,6 +42,7 @@ func resolveLB(r rune, c ucd.LineBreak) uint8 {
 // never appears (LB2) and len(text) always does (LB3); it is mandatory when
 // the text ends with a hard line break. Empty text has none.
 func (s *Segmenter) Lines(dst []Break, text []rune) []Break {
+	text = text[:min(len(text), MaxText)]
 	n := len(text)
 	if n == 0 {
 		return dst

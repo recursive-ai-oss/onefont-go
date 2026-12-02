@@ -6,6 +6,7 @@ import "recursiveai.org/go/onefont/internal/ucd"
 // (UAX #29 section 3) as rune indices: 0, the start of every cluster, and
 // len(text). Empty text has no boundaries (GB1, GB2).
 func (s *Segmenter) Graphemes(dst []int, text []rune) []int {
+	text = text[:min(len(text), MaxText)]
 	n := len(text)
 	if n == 0 {
 		return dst

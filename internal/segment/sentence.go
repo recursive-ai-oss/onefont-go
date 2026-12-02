@@ -5,6 +5,7 @@ import "recursiveai.org/go/onefont/internal/ucd"
 // Sentences appends to dst the sentence boundaries of text (UAX #29 section
 // 5) as rune indices: 0, every boundary, and len(text). Empty text has none.
 func (s *Segmenter) Sentences(dst []int, text []rune) []int {
+	text = text[:min(len(text), MaxText)]
 	n := len(text)
 	if n == 0 {
 		return dst

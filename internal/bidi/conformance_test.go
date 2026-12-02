@@ -4,21 +4,12 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-)
 
-// kitDir returns the directory holding the Unicode conformance files, from
-// ONEFONT_KIT_DIR (a checkout of the shared conformance suites), or skips.
-func kitDir(t testing.TB) string {
-	d := os.Getenv("ONEFONT_KIT_DIR")
-	if d == "" {
-		t.Skip("ONEFONT_KIT_DIR is not set")
-	}
-	return d
-}
+	"recursiveai.org/go/onefont/internal/conformance"
+)
 
 var classRune = map[string]rune{
 	"L": 'A', "R": 0x5D0, "AL": 0x627, "EN": '0', "ES": '+', "ET": '$', "AN": 0x660,
@@ -54,7 +45,7 @@ func fmtOrder(o []int) string {
 }
 
 func TestBidiTest(t *testing.T) {
-	f, err := os.Open(filepath.Join(kitDir(t), "suites/bidi/unicode/BidiTest.txt"))
+	f, err := os.Open(conformance.Path(t, "BidiTest.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +98,7 @@ func TestBidiTest(t *testing.T) {
 }
 
 func TestBidiCharacterTest(t *testing.T) {
-	f, err := os.Open(filepath.Join(kitDir(t), "suites/bidi/unicode/BidiCharacterTest.txt"))
+	f, err := os.Open(conformance.Path(t, "BidiCharacterTest.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

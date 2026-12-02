@@ -21,6 +21,10 @@ const Removed Level = 0xFF
 // MaxDepth is the deepest explicit embedding level (BD2).
 const MaxDepth = 125
 
+// MaxText is the most runes of a text that are processed; scratch indices
+// are 32-bit.
+const MaxText = 1<<31 - 8
+
 // maxBracketDepth is the size of the bracket stack of BD16.
 const maxBracketDepth = 63
 
@@ -85,6 +89,7 @@ type openBracket struct {
 // Resolver keeps a reference to text, which must not change until the next
 // Resolve call. An empty text has no paragraphs.
 func (r *Resolver) Resolve(text []rune, dir Direction) {
+	text = text[:min(len(text), MaxText)]
 	r.text = text
 	n := len(text)
 	r.orig = grow(r.orig, n)

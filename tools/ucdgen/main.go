@@ -437,7 +437,8 @@ func (g *generator) emitProp(def propDef) error {
 	return nil
 }
 
-func lowerFirst(s string) string { return strings.ToLower(s[:1]) + s[1:] }
+// lowerFirst lowercases the first letter of an ASCII identifier.
+func lowerFirst(s string) string { return string(s[0]|0x20) + s[1:] }
 
 // emitTable packs vals into a two-stage table, choosing the block size that
 // makes it smallest, and writes it as Go source.

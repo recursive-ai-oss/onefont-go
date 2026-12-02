@@ -3,28 +3,19 @@ package segment
 import (
 	"bufio"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-)
 
-// kitDir returns the directory holding the Unicode conformance files, from
-// ONEFONT_KIT_DIR (a checkout of the shared conformance suites), or skips.
-func kitDir(t testing.TB) string {
-	d := os.Getenv("ONEFONT_KIT_DIR")
-	if d == "" {
-		t.Skip("ONEFONT_KIT_DIR is not set")
-	}
-	return d
-}
+	"recursiveai.org/go/onefont/internal/conformance"
+)
 
 // runBreakTest reads a Unicode break test file and compares every line.
 // Each line lists code points with ÷ (break) or × (no break) between them.
 // The line break file's leading ÷ is not an opportunity (rule LB2).
 func runBreakTest(t *testing.T, file string, skipZero bool, run func(text []rune) []int) {
-	f, err := os.Open(filepath.Join(kitDir(t), "suites/segment/unicode", file))
+	f, err := os.Open(conformance.Path(t, file))
 	if err != nil {
 		t.Fatal(err)
 	}

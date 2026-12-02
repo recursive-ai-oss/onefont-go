@@ -10,6 +10,10 @@ import (
 	"unicode/utf8"
 )
 
+// MaxText is the most runes of a text that are processed; the per-unit
+// scratch uses 32-bit indices.
+const MaxText = 1<<31 - 8
+
 // Segmenter finds boundaries in text. The zero value is ready to use. A
 // Segmenter is not safe for concurrent use.
 type Segmenter struct {
@@ -29,7 +33,7 @@ type Segmenter struct {
 func (s *Segmenter) Decode(str string) (runes []rune, offs []int) {
 	s.runes = s.runes[:0]
 	s.offs = s.offs[:0]
-	for i := 0; i < len(str); {
+	for i := 0; i < len(str) && len(s.runes) < MaxText; {
 		r, w := utf8.DecodeRuneInString(str[i:])
 		s.runes = append(s.runes, r)
 		s.offs = append(s.offs, i)
