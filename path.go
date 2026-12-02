@@ -1,0 +1,150 @@
+package onefont
+
+import "iter"
+
+// PathSink receives an outline as a sequence of contours in font units, y up.
+// Every contour is MoveTo, any number of segments, then Close. TrueType
+// outlines produce only QuadTo curves and CFF outlines only CubicTo; neither
+// is converted to the other.
+type PathSink interface {
+	MoveTo(x, y float32)
+	LineTo(x, y float32)
+	// QuadTo draws a quadratic curve with control point (cx, cy) to (x, y).
+	QuadTo(cx, cy, x, y float32)
+	// CubicTo draws a cubic curve with control points (c1x, c1y) and (c2x, c2y) to (x, y).
+	CubicTo(c1x, c1y, c2x, c2y, x, y float32)
+	// Close ends the contour with a line back to its start.
+	Close()
+}
+
+// Point is a position in font units.
+type Point struct{ X, Y float32 }
+
+// SegmentKind says what a Segment draws.
+type SegmentKind uint8
+
+// Segment kinds.
+const (
+	SegMove SegmentKind = iota
+	SegLine
+	SegQuad
+	SegCubic
+	SegClose
+)
+
+// String names the kind: "move", "line", "quad", "cubic" or "close".
+func (k SegmentKind) String() string {
+	switch k {
+	case SegMove:
+		return "move"
+	case SegLine:
+		return "line"
+	case SegQuad:
+		return "quad"
+	case SegCubic:
+		return "cubic"
+	}
+	return "close"
+}
+
+// Segment is one path command. Pts holds the points the kind uses, in
+// drawing order: Move and Line use Pts[0]; Quad uses control, end; Cubic
+// uses control 1, control 2, end; Close uses none.
+type Segment struct {
+	Kind SegmentKind
+	Pts  [3]Point
+}
+
+// Path records an outline. The zero value is an empty path ready to use, and
+// *Path implements PathSink. Reset keeps the backing array for reuse.
+type Path struct {
+	Segments []Segment
+}
+
+// Reset empties the path, keeping its capacity.
+func (p *Path) Reset() { p.Segments = p.Segments[:0] }
+
+// MoveTo implements PathSink.
+func (p *Path) MoveTo(x, y float32) {
+	p.Segments = append(p.Segments, Segment{Kind: SegMove, Pts: [3]Point{{x, y}}})
+}
+
+// LineTo implements PathSink.
+func (p *Path) LineTo(x, y float32) {
+	p.Segments = append(p.Segments, Segment{Kind: SegLine, Pts: [3]Point{{x, y}}})
+}
+
+// QuadTo implements PathSink.
+func (p *Path) QuadTo(cx, cy, x, y float32) {
+	p.Segments = append(p.Segments, Segment{Kind: SegQuad, Pts: [3]Point{{cx, cy}, {x, y}}})
+}
+
+// CubicTo implements PathSink.
+func (p *Path) CubicTo(c1x, c1y, c2x, c2y, x, y float32) {
+	p.Segments = append(p.Segments, Segment{Kind: SegCubic, Pts: [3]Point{{c1x, c1y}, {c2x, c2y}, {x, y}}})
+}
+
+// Close implements PathSink.
+func (p *Path) Close() { p.Segments = append(p.Segments, Segment{Kind: SegClose}) }
+
+// All iterates over the path's segments in order.
+func (p *Path) All() iter.Seq[Segment] {
+	return func(yield func(Segment) bool) {
+		for _, s := range p.Segments {
+			if !yield(s) {
+				return
+			}
+		}
+	}
+}
+
+// Outline draws glyph g into sink in font units. A glyph without an outline
+// (a space) draws nothing and returns nil. TrueType composite glyphs are
+// resolved with their transforms applied. On error the sink may already hold
+// part of the glyph; draw into a Path and discard it.
+//
+// Errors wrap ErrGlyphID (g is not below NumGlyphs), ErrInvalidFont (damaged
+// glyph data, or a limit exceeded: composite depth 32, 4096 components, a
+// charstring of more than 256 thousand operators or deeper than 16
+// subroutines) or ErrUnsupportedFormat (CFF2 outlines, or a face with no
+// outlines).
+func (f *Face) Outline(g GlyphID, sink PathSink) error {
+	if int(g) >= f.numGlyphs {
+		return &FontError{Kind: ErrGlyphID, Detail: "glyph id is not below maxp.numGlyphs"}
+	}
+	switch f.format {
+	case OutlineTrueType:
+		return f.outlineGlyf(g, sink)
+	case OutlineCFF:
+		return f.outlineCFF(g, sink)
+	case OutlineCFF2:
+		return unsupported("CFF2", "CFF2 outlines are not read yet")
+	}
+	return unsupported("", "face has no outline table")
+}
+
+// GlyphPath returns glyph g's outline as a Path.
+func (f *Face) GlyphPath(g GlyphID) (Path, error) {
+	var p Path
+	err := f.Outline(g, &p)
+	return p, err
+}
+
+// outlineScratch is the working memory of one Outline call, pooled per Face
+// so a warmed-up call allocates nothing.
+type outlineScratch struct {
+	xs, ys []float32
+	fl     []uint8 // glyf point flags; bit 0 is on-curve
+	ends   []int
+	stack  []glyfFrame
+	cs     charstring
+}
+
+func (f *Face) getScratch() *outlineScratch {
+	if s, ok := f.scratch.Get().(*outlineScratch); ok {
+		return s
+	}
+	return new(outlineScratch)
+}
+
+func (f *Face) putScratch(s *outlineScratch) { f.scratch.Put(s) }
