@@ -129,6 +129,10 @@ func (s *Shaper) Features(pb *otlayout.PlanBuilder, c *shaping.Context) {
 	}
 }
 
+// Behavior keeps the advances marks have in the font: the script's fonts
+// place marks with GPOS, and the shaper leaves their widths alone.
+func (s *Shaper) Behavior() shaping.Behavior { return shaping.KeepMarkAdvances }
+
 // Prepare normalises the run, splits it into syllables and puts a dotted
 // circle on each broken one. Per character it records the category, the
 // reordering class and the syllable number for Setup.

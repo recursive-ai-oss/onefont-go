@@ -111,7 +111,6 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			if p == posBelowC {
 				seenBelow = true
 			}
-			setPos(b, i, posPostC)
 			cand = i
 		} else if start < i && cat(b, i) == catZWJ && cat(b, i-1) == catH {
 			if cand >= 0 {
@@ -285,7 +284,7 @@ func moveGlyph(b *otlayout.Buffer, from, to int) {
 }
 
 func formed(p uint32) bool {
-	return p&otlayout.PropSubstituted != 0 && p&otlayout.PropLigated != 0 && p&otlayout.PropMultiplied == 0
+	return p&otlayout.PropSubstituted != 0 && p&otlayout.PropLigatureSubst != 0 && p&otlayout.PropMultiplied == 0
 }
 
 // finalReordering runs after the basic features: it moves the glyphs that

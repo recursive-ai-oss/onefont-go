@@ -148,7 +148,7 @@ func (c *ctx) gsubLigature(st []byte) bool {
 		}
 		gid := uint32(u16(lig, 0))
 		if cnt == 1 {
-			c.replaceGlyph(gid, PropLigated, 0)
+			c.replaceGlyph(gid, PropLigated|PropLigatureSubst, 0)
 			return true
 		}
 		m := matcher{kind: matchGlyph, arr: sub(lig, 4)}
@@ -197,9 +197,9 @@ func (c *ctx) ligate(gid uint32, pos *[maxContext]int, n int) {
 			}
 		}
 	}
-	var extra, class uint32
+	extra, class := PropLigatureSubst, uint32(0)
 	if isLig {
-		extra, class = PropLigated, PropLigature
+		extra, class = extra|PropLigated, PropLigature
 	}
 	b.out.push(in, start)
 	last := b.out.Len() - 1
