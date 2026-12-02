@@ -182,7 +182,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			lastC = j
 		}
 	}
-	s.sortSyllable(b, start, end)
+	moved := s.sortSyllable(b, start, end)
 	// Where the base is now.
 	base = end
 	for j := start; j < end; j++ {
@@ -190,6 +190,10 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 			base = j
 			break
 		}
+	}
+	if moved && base < end {
+		// What follows the base was reordered: it shares the base's cluster.
+		b.MergeClusters(base, end)
 	}
 	for j := start; j < end && pos(b, j) == posRaToBecomeReph; j++ {
 		b.Mask[j] |= s.m.rphf
@@ -233,7 +237,7 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 
 // sortSyllable orders the glyphs of [start,end) by reordering class,
 // keeping the order within a class.
-func (s *Shaper) sortSyllable(b *otlayout.Buffer, start, end int) {
+func (s *Shaper) sortSyllable(b *otlayout.Buffer, start, end int) bool {
 	n := end - start
 	var count [numPos + 1]int32
 	sorted := true
@@ -244,7 +248,7 @@ func (s *Shaper) sortSyllable(b *otlayout.Buffer, start, end int) {
 		}
 	}
 	if sorted {
-		return
+		return false
 	}
 	for k := 1; k <= int(numPos); k++ {
 		count[k] += count[k-1]
@@ -263,8 +267,7 @@ func (s *Shaper) sortSyllable(b *otlayout.Buffer, start, end int) {
 	s.tmp8 = permuteGeneric(s.tmp8, b.Syllable, start, s.order)
 	s.tmp16 = permuteGeneric(s.tmp16, b.LigID, start, s.order)
 	s.tmp8 = permuteGeneric(s.tmp8, b.LigComp, start, s.order)
-	// Glyphs that changed places must share a cluster.
-	b.MergeClusters(start, end)
+	return true
 }
 
 func permute32(tmp *[]uint32, a []uint32, start int, order []int32) {
