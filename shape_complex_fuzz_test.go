@@ -10,8 +10,9 @@ import (
 )
 
 // complexScripts are the scripts the Universal Shaping Engine, Khmer,
-// Myanmar, Tibetan and Thai/Lao shapers handle, with text that reaches their
-// reordering and dotted-circle paths.
+// Myanmar, Tibetan, Thai/Lao and Hangul shapers handle, and Syriac and N'Ko
+// of the cursive shaper, with text that reaches their reordering,
+// dotted-circle and stretching paths.
 var complexScripts = []struct{ script, text, font string }{
 	{"Bali", "\u1b13\u1b44\u1b2d\u1b3e\u1b13\u1b3f\u1b04\u1b36\u1b3b\u1b35 \u1b35\u1b13", "NotoSansBalinese-Subset-Regular.ttf"},
 	{"Java", "\ua98f\ua9c0\ua98f\ua9ba\ua982\ua981\ua9b3\ua9b6\u200d\u200c\ua9ba", "NotoSansJavanese-Subset-Regular.ttf"},
@@ -19,6 +20,9 @@ var complexScripts = []struct{ script, text, font string }{
 	{"Mymr", "\u1004\u103a\u1039\u1000\u1039\u1000\u103b\u103c\u103d\u1031\u1031\u102d\u102f\u1036\u102c\u200c\u1031 \u103a", "NotoSansMyanmar-Subset-Regular.ttf"},
 	{"Tibt", "\u0f56\u0f66\u0f92\u0fb2\u0f74\u0f66\u0f0b\u0f72\u0f71\u0f73\u0f7c\u0f7e", "NotoSerifTibetan-Subset-Regular.ttf"},
 	{"Thai", "\u0e01\u0e48\u0e33\u0e33\u0e31\u0e48\u0e33 \u0e33", "NotoSansThai-Subset-Regular.ttf"},
+	{"Hang", "\u1100\u1161\u11a8\u1100\u1161\u1112\u1161\u11ab\uac02\uac00\u11a9\u115f\u1160\u1113\u1161\u3164\ud7b0\u1161", "NotoSansCJKkr-Subset-Hangul.otf"},
+	{"Syrc", "\u0710\u070f\u0712\u0710\u0715\u0710\u0712\u0732\u0710\u071f\u0710 \u070f\u0715\u0710\u200c\u0710", "NotoSansSyriac-Subset-Regular.ttf"},
+	{"Nkoo", "\u07eb\u07ca\u07eb\u200c\u07ec\u07f2 \u07eb", "NotoSansNKo-Subset-Regular.ttf"},
 	{"Laoo", "\u0e81\u0ec8\u0eb3\u0eb3\u0eb1\u0ec9\u0eb3 \u0eb3", "NotoSansLao-Subset-Regular.ttf"},
 }
 

@@ -45,16 +45,18 @@ type Shaper struct {
 	nplans  int
 	tick    uint64
 
-	face     *Face
-	inst     *Instance
-	glyphFn  func(rune) uint32
-	coversFn func(rune) bool
+	face      *Face
+	inst      *Instance
+	glyphFn   func(rune) uint32
+	coversFn  func(rune) bool
+	advanceFn func(uint32) int32
 }
 
 // NewShaper returns a Shaper ready to use.
 func NewShaper() *Shaper {
 	s := &Shaper{}
 	s.glyphFn = s.glyph
+	s.advanceFn = s.advance
 	s.coversFn = func(r rune) bool { return s.glyph(r) != 0 }
 	return s
 }
@@ -113,7 +115,7 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 	e := s.plan(script, dir)
 	sh := s.shaper(shaperKindOf(script))
 	c := &e.ctx
-	c.Glyph, c.Covers = s.glyphFn, s.coversFn
+	c.Glyph, c.Covers, c.Advance = s.glyphFn, s.coversFn, s.advanceFn
 
 	// Step 1: rewrite the characters.
 	s.text.Runes = append(s.text.Runes[:0], s.runes...)

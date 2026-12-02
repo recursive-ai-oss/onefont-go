@@ -20,9 +20,8 @@ const (
 	FormFin2
 	// FormFin3 is an Alaph that ends a word after Dalath or Rish.
 	FormFin3
-	// FormMed2 is reserved for Alaph in the middle of a word. Alaph has the
-	// joining type R in Unicode 17.0.0, so nothing follows it that joins
-	// back to it and this analysis never returns it.
+	// FormMed2 is an Alaph joined to the letter before it that is followed by
+	// a letter: it cannot join forward, so the word goes on after it.
 	FormMed2
 )
 
@@ -50,8 +49,10 @@ func joinsForward(t ucd.JoiningType) bool { return t == ucd.JT_L || t == ucd.JT_
 //     for the neighbour, and take no form;
 //   - ZWJ (Join_Causing) connects to both neighbours and ZWNJ (Non_Joining)
 //     to none; neither takes a form;
-//   - a Syriac Alaph that would be isolated after a letter that does not join
-//     forward gets FormFin2, or FormFin3 after Dalath or Rish.
+//   - a Syriac Alaph that joins the letter before it is FormMed2 when a letter
+//     follows it and FormFina when the word ends. One after a letter that does
+//     not join forward is FormIsol when a letter follows, and at the end of the
+//     word FormFin2, or FormFin3 after Dalath or Rish.
 //
 // Rule: the form is Init when only the next character connects, Fina when
 // only the previous does, Medi when both do, Isol when neither does.
@@ -106,8 +107,12 @@ func JoiningForms(dst []JoinForm, text []rune) []JoinForm {
 			}
 		case ucd.JT_R:
 			switch {
+			case prev && next && g == ucd.JG_Alaph:
+				forms[i] = FormMed2
 			case prev:
 				forms[i] = FormFina
+			case g == ucd.JG_Alaph && next:
+				forms[i] = FormIsol
 			case g == ucd.JG_Alaph && havePrev && prevGroup == ucd.JG_Dalath_Rish:
 				forms[i] = FormFin3
 			case g == ucd.JG_Alaph && havePrev && ucd.JoiningTypeOf(lastBase(text, i)) == ucd.JT_R:
