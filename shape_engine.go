@@ -1,0 +1,437 @@
+package onefont
+
+import (
+	"recursiveai.org/go/onefont/internal/otlayout"
+	"recursiveai.org/go/onefont/internal/shaping"
+	"recursiveai.org/go/onefont/internal/ucd"
+)
+
+// planCacheSize is how many plans a Shaper keeps. A plan costs a walk over
+// the font's lookup list, so a few are worth keeping for text that switches
+// between faces, scripts or languages.
+const planCacheSize = 8
+
+type planEntry struct {
+	face     *Face
+	coords   []int16
+	script   ucd.Script
+	language string
+	dir      otlayout.Direction
+	features []otlayout.Feature
+	plan     *otlayout.Plan
+	ctx      shaping.Context // everything but the face callbacks
+	kernless bool            // GPOS has no kern feature for this script
+	kernOff  bool            // the caller turned kern off
+	used     uint64
+}
+
+// Shaper is a reusable shaping buffer. Calling [Shaper.Shape] again with the
+// same font, script, language and features reuses the lookup plan and the
+// buffers, and allocates nothing once they have grown to the text's size.
+//
+// A Shaper is not safe for concurrent use; use one per goroutine. The Run it
+// fills belongs to the caller.
+type Shaper struct {
+	buf    otlayout.Buffer
+	params shapeParams
+	text   shaping.Text
+
+	runes   []rune
+	cluster []uint32 // cluster value (byte offset) per input rune
+	feats   []otlayout.Feature
+
+	shapers [numShaperKinds]shaping.Shaper
+	plans   [planCacheSize]planEntry
+	nplans  int
+	tick    uint64
+
+	face     *Face
+	inst     *Instance
+	glyphFn  func(rune) uint32
+	coversFn func(rune) bool
+}
+
+// NewShaper returns a Shaper ready to use.
+func NewShaper() *Shaper {
+	s := &Shaper{}
+	s.glyphFn = s.glyph
+	s.coversFn = func(r rune) bool { return s.glyph(r) != 0 }
+	return s
+}
+
+func (s *Shaper) glyph(r rune) uint32 { return uint32(s.face.GlyphIndex(r)) }
+
+func (s *Shaper) advance(g uint32) int32 {
+	if s.inst != nil {
+		return int32(s.inst.Advance(GlyphID(g)))
+	}
+	return int32(s.face.Advance(GlyphID(g)))
+}
+
+// Shape shapes text with font into dst, replacing what dst held. See [Shape]
+// for the rules; the options are those of [WithDirection], [WithScript],
+// [WithLanguage] and [WithFeatures].
+//
+// Nothing a font or text contains makes Shape panic or run unboundedly:
+// substitution and positioning keep work, nesting and growth budgets, and a
+// lookup that would exceed one stops being applied.
+func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOption) error {
+	dst.reset()
+	if s.glyphFn == nil {
+		*s = *NewShaper()
+	}
+	if font == nil {
+		return ErrShape
+	}
+	face, inst := font.shapeFont()
+	if face == nil {
+		return ErrShape
+	}
+	if len(text) > maxShapeText {
+		return ErrShape
+	}
+	s.face, s.inst = face, inst
+	s.params = shapeParams{features: s.params.features[:0]}
+	for _, o := range opts {
+		o(&s.params)
+	}
+	s.decode(text)
+	n := len(s.runes)
+	if n == 0 {
+		dst.Direction, dst.Script = DirectionLTR, ""
+		return nil
+	}
+
+	script := s.pickScript()
+	dir := s.pickDirection()
+	dst.Direction = DirectionLTR
+	if dir == otlayout.RTL {
+		dst.Direction = DirectionRTL
+	}
+	dst.Script = script.Code()
+
+	e := s.plan(script, dir)
+	sh := s.shaper(shaperKindOf(script))
+	c := &e.ctx
+	c.Glyph, c.Covers = s.glyphFn, s.coversFn
+
+	// Step 1: rewrite the characters.
+	s.text.Runes = append(s.text.Runes[:0], s.runes...)
+	s.text.Src = s.text.Src[:0]
+	for i := range n {
+		s.text.Src = append(s.text.Src, int32(i))
+	}
+	sh.Prepare(c, &s.text)
+
+	// Step 2: characters to glyphs.
+	b := &s.buf
+	b.Reset()
+	b.Dir = dir
+	s.mapGlyphs(dir == otlayout.RTL)
+	b.InitGlyphProps(c.GDEF)
+	b.SetMask(e.plan.GlobalMask())
+	sh.Setup(c, e.plan, b)
+
+	// Steps 3 to 5: substitution, advances, positioning.
+	e.plan.ApplyGSUB(b)
+	b.PreparePositions()
+	for i, g := range b.ID {
+		b.Ax[i] = s.advance(g)
+	}
+	beh := sh.Behavior()
+	if e.kernless && !e.kernOff && beh&shaping.NoKernFallback == 0 {
+		s.legacyKern()
+	}
+	e.plan.ApplyGPOS(b)
+	sh.Finish(c, b)
+	s.cleanUp(beh)
+
+	if dir == otlayout.RTL {
+		b.Reverse()
+	}
+	s.output(dst)
+	return nil
+}
+
+// decode reads text into runes with their cluster values. Invalid bytes
+// become U+FFFD, one each.
+func (s *Shaper) decode(text string) {
+	s.runes, s.cluster = s.runes[:0], s.cluster[:0]
+	var prev rune
+	for off, r := range text {
+		cl := uint32(off)
+		if n := len(s.runes); n > 0 && isContinuation(r, prev) {
+			cl = s.cluster[n-1]
+		}
+		s.runes = append(s.runes, r)
+		s.cluster = append(s.cluster, cl)
+		prev = r
+	}
+}
+
+// isContinuation reports whether r joins the cluster of the character before
+// it (prev) at HarfBuzz's default cluster level: combining marks, the zero
+// width joiner, emoji modifiers, tag characters, and a pictograph after a
+// joiner.
+func isContinuation(r, prev rune) bool {
+	switch {
+	case r < 0x300:
+		return false
+	case r == 0x200D, r >= 0x1F3FB && r <= 0x1F3FF, r >= 0xE0020 && r <= 0xE007F:
+		return true
+	case prev == 0x200D && ucd.ExtendedPictographic(r):
+		return true
+	}
+	return shaping.IsMark(r)
+}
+
+func (s *Shaper) pickScript() ucd.Script {
+	if code := s.params.script; code != "" {
+		if sc, ok := scriptFromCode(code); ok {
+			return sc
+		}
+	}
+	for _, r := range s.runes {
+		if sc := ucd.ScriptOf(r); scriptShapable(sc) {
+			return sc
+		}
+	}
+	return ucd.Script_Zyyy
+}
+
+// scriptFromCode looks an ISO 15924 code up without regard to case.
+func scriptFromCode(code string) (ucd.Script, bool) {
+	if len(code) != 4 {
+		return 0, false
+	}
+	var b [4]byte
+	for i := range b {
+		c := code[i]
+		switch {
+		case c >= 'a' && c <= 'z' && i > 0:
+		case c >= 'A' && c <= 'Z' && i > 0:
+			c += 'a' - 'A'
+		case c >= 'a' && c <= 'z':
+			c -= 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return ucd.ScriptFromCode(string(b[:]))
+}
+
+func (s *Shaper) pickDirection() otlayout.Direction {
+	switch s.params.dir {
+	case DirectionLTR:
+		return otlayout.LTR
+	case DirectionRTL:
+		return otlayout.RTL
+	}
+	for _, r := range s.runes {
+		switch ucd.BidiClassOf(r) {
+		case ucd.BC_L:
+			return otlayout.LTR
+		case ucd.BC_R, ucd.BC_AL:
+			return otlayout.RTL
+		}
+	}
+	return otlayout.LTR
+}
+
+func (s *Shaper) shaper(k shaperKind) shaping.Shaper {
+	if s.shapers[k] == nil {
+		s.shapers[k] = shaperConstructor(k)()
+	}
+	return s.shapers[k]
+}
+
+// plan returns the cached plan for the current face, script, language,
+// direction and features, building it when there is none.
+func (s *Shaper) plan(script ucd.Script, dir otlayout.Direction) *planEntry {
+	s.tick++
+	s.feats = s.feats[:0]
+	for _, f := range s.params.features {
+		s.feats = append(s.feats, otlayout.Feature{Tag: otlayout.Tag(f.Tag), Value: f.Value})
+	}
+	var coords []int16
+	if s.inst != nil {
+		coords = s.inst.coords
+	}
+	for i := 0; i < s.nplans; i++ {
+		e := &s.plans[i]
+		if e.face == s.face && e.script == script && e.dir == dir && e.language == s.params.language &&
+			sameCoords(e.coords, coords) && sameFeatures(e.features, s.feats) {
+			e.used = s.tick
+			return e
+		}
+	}
+	var e *planEntry
+	if s.nplans < planCacheSize {
+		e = &s.plans[s.nplans]
+		s.nplans++
+	} else {
+		e = &s.plans[0]
+		for i := range s.plans {
+			if s.plans[i].used < e.used {
+				e = &s.plans[i]
+			}
+		}
+	}
+	s.buildPlan(e, script, dir, coords)
+	e.used = s.tick
+	return e
+}
+
+func sameCoords(a, b []int16) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameFeatures(a, b []otlayout.Feature) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Direction, coords []int16) {
+	gsub, _ := otlayout.ParseTable(s.face.Table(TagGSUB), false)
+	gpos, _ := otlayout.ParseTable(s.face.Table(TagGPOS), true)
+	gdef := otlayout.ParseGDEF(s.face.Table(TagGDEF))
+	*e = planEntry{
+		face: s.face, coords: append([]int16(nil), coords...), script: script, dir: dir,
+		language: s.params.language, features: append([]otlayout.Feature(nil), s.feats...),
+	}
+	e.ctx = shaping.Context{
+		Script: script, Language: s.params.language, Dir: dir,
+		ScriptTags: otlayout.ScriptTags(script.Code()), LangTags: otlayout.LanguageTags(s.params.language),
+		GSUB: gsub, GPOS: gpos, GDEF: gdef, Features: e.features,
+	}
+	pb := otlayout.NewPlanBuilder(gsub, gpos, gdef, e.ctx.ScriptTags, e.ctx.LangTags)
+	c := e.ctx
+	s.shaper(shaperKindOf(script)).Features(pb, &c)
+	e.plan = pb.Build(e.features)
+	e.kernless = !otlayout.HasFeature(gpos, otlayout.TagOf("kern"), e.ctx.ScriptTags, e.ctx.LangTags)
+	for _, f := range e.features {
+		if f.Tag == otlayout.TagOf("kern") {
+			e.kernOff = f.Value == 0
+		}
+	}
+}
+
+// mapGlyphs fills the buffer from the prepared text: mirrored characters for
+// right-to-left runs, variation selectors folded into their base, and the
+// properties every shaper starts from.
+func (s *Shaper) mapGlyphs(rtl bool) {
+	b := &s.buf
+	rs := s.text.Runes
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		look := r
+		if rtl {
+			if m, ok := ucd.Mirror(r); ok && s.glyph(m) != 0 {
+				look = m
+			}
+		}
+		g := s.glyph(look)
+		if i+1 < len(rs) && isVariationSelector(rs[i+1]) {
+			if vg, ok := s.face.GlyphIndexVariation(r, rs[i+1]); ok {
+				g = uint32(vg)
+			}
+		}
+		b.Add(r, g, s.cluster[s.text.Src[i]])
+		var p uint32
+		switch {
+		case r == 0x200C:
+			p = otlayout.PropDefaultIgnorable | otlayout.PropZWNJ
+		case r == 0x200D:
+			p = otlayout.PropDefaultIgnorable | otlayout.PropZWJ
+		case shaping.IsDefaultIgnorable(r):
+			p = otlayout.PropDefaultIgnorable
+		}
+		if shaping.IsMark(r) {
+			p |= otlayout.PropMark
+		}
+		b.Props[len(b.Props)-1] = p
+	}
+}
+
+func isVariationSelector(r rune) bool {
+	return (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF)
+}
+
+// legacyKern applies the face's kern table between neighbouring glyphs. The
+// value is split between the first glyph's advance and the second's, which
+// also moves the second by its share, so the pair closes up as one.
+func (s *Shaper) legacyKern() {
+	b := &s.buf
+	for i := 0; i+1 < b.Len(); i++ {
+		if b.Props[i]&otlayout.PropMark != 0 || b.Props[i+1]&otlayout.PropMark != 0 {
+			continue
+		}
+		k := int32(s.face.Kern(GlyphID(b.ID[i]), GlyphID(b.ID[i+1])))
+		if k == 0 {
+			continue
+		}
+		k1 := k >> 1
+		k2 := k - k1
+		b.Ax[i] += k1
+		b.Ax[i+1] += k2
+		b.Dx[i+1] += k2
+	}
+}
+
+// spaceFraction is the width of a Unicode space as a fraction of the em, for
+// faces that have a space glyph but not the specific space character.
+var spaceFraction = map[rune][2]int32{
+	0x2000: {1, 2}, 0x2001: {1, 1}, 0x2002: {1, 2}, 0x2003: {1, 1}, 0x2004: {1, 3},
+	0x2005: {1, 4}, 0x2006: {1, 6}, 0x2009: {1, 5}, 0x200A: {1, 8}, 0x3000: {1, 1},
+}
+
+// cleanUp does the steps every script shares after positioning: marks take
+// no advance, a Unicode space the face lacks becomes its space glyph at the
+// right width, and default-ignorable characters become invisible.
+func (s *Shaper) cleanUp(beh shaping.Behavior) {
+	b := &s.buf
+	if beh&shaping.KeepMarkAdvances == 0 {
+		b.ZeroMarkAdvances()
+	}
+	space := s.glyph(' ')
+	upem := int32(s.face.UnitsPerEm())
+	for i := range b.ID {
+		if b.ID[i] == 0 && space != 0 {
+			if w, ok := spaceFraction[rune(b.Cp[i])]; ok {
+				b.ID[i], b.Ax[i] = space, upem*w[0]/w[1]
+			}
+		}
+		if b.Props[i]&otlayout.PropDefaultIgnorable != 0 && beh&shaping.KeepIgnorables == 0 {
+			b.Ax[i], b.Ay[i] = 0, 0
+			if space != 0 {
+				b.ID[i] = space
+			}
+		}
+	}
+}
+
+func (s *Shaper) output(dst *Run) {
+	b := &s.buf
+	for i := range b.ID {
+		dst.Glyphs = append(dst.Glyphs, GlyphID(b.ID[i]))
+		dst.Clusters = append(dst.Clusters, int(b.Cluster[i]))
+	}
+	dst.AdvanceX = append(dst.AdvanceX, b.Ax...)
+	dst.AdvanceY = append(dst.AdvanceY, b.Ay...)
+	dst.OffsetX = append(dst.OffsetX, b.Dx...)
+	dst.OffsetY = append(dst.OffsetY, b.Dy...)
+}

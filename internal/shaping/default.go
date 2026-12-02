@@ -38,6 +38,9 @@ func (d *Default) Prepare(c *Context, t *Text) {
 // through t.Src.
 func (d *Default) normalize(t *Text) {
 	var idx []int32
+	if d.src == nil {
+		d.src = make([]int32, 0, len(t.Runes))
+	}
 	d.runes, idx = d.norm.Normalize(d.runes[:0], d.src[:0], t.Runes)
 	for i, k := range idx {
 		idx[i] = t.Src[k]
@@ -57,7 +60,7 @@ func NewHebrew() Shaper { return &Hebrew{} }
 // Prepare normalises, composes presentation forms when the face cannot place
 // marks itself, and orders the Hebrew points.
 func (h *Hebrew) Prepare(c *Context, t *Text) {
-	h.hebrewMode = !otlayout.HasFeature(c.GPOS, otlayout.TagOf("mark"), c.ScriptTags, c.LangTags)
+	h.hebrewMode = !otlayout.HasFeature(c.GPOS, otlayout.TagOf("mark"), c.ScriptTags, c.LangTags) || featureOff(c, "mark")
 	h.Default.Prepare(c, t)
 	orderHebrewMarks(t)
 }
@@ -175,4 +178,15 @@ func IsMark(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// featureOff reports whether the caller turned the feature off.
+func featureOff(c *Context, tag string) bool {
+	off := false
+	for _, f := range c.Features {
+		if f.Tag == otlayout.TagOf(tag) {
+			off = f.Value == 0
+		}
+	}
+	return off
 }

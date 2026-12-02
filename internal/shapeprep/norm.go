@@ -253,7 +253,10 @@ func (n *Normalizer) decompose(dst []rune, r rune) []rune {
 		k--
 		c := stack[k]
 		a, b, ok := DecomposeOne(c)
-		if !ok || k+2 > len(stack) || (n.Mode == NormCompose && b != 0 && !n.covers(b)) {
+		// A font that has a glyph for the character itself keeps it whole: the
+		// composed form may be excluded from recomposition (Hebrew presentation
+		// forms, singletons), and shaping prefers the shortest form the font has.
+		if !ok || k+2 > len(stack) || (n.Mode == NormCompose && (n.Covers != nil && n.Covers(c) || b != 0 && !n.covers(b))) {
 			dst = append(dst, c)
 			continue
 		}
