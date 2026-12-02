@@ -175,6 +175,10 @@ type Normalizer struct {
 	// Hebrew also composes Hebrew base letters with points into the
 	// presentation forms U+FB1D to U+FB4F where Covers allows it.
 	Hebrew bool
+	// NoHangulCompose stops conjoining jamo from being composed into
+	// syllables (decomposition of syllables the font lacks stays). Scripts
+	// other than Hangul show jamo as they are; only the Hangul shaper composes.
+	NoHangulCompose bool
 }
 
 func (n *Normalizer) covers(r rune) bool { return n.Covers == nil || n.Covers(r) }
@@ -303,7 +307,11 @@ func (n *Normalizer) compose(dst []rune, idx []int32, start int) ([]rune, []int3
 }
 
 func (n *Normalizer) composite(a, b rune) (rune, bool) {
-	if c, ok := ComposePair(a, b); ok && n.covers(c) {
+	compose := ComposePair
+	if n.NoHangulCompose {
+		compose = ucd.Compose
+	}
+	if c, ok := compose(a, b); ok && n.covers(c) {
 		return c, true
 	}
 	if n.Hebrew {

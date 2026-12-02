@@ -96,6 +96,15 @@ func TestJoiningForms(t *testing.T) {
 		{"alaph alone", []rune{alaph}, []JoinForm{FormIsol}},
 		{"alaph after space", []rune{' ', alaph}, []JoinForm{FormNone, FormIsol}},
 		{"lamadh alaph", []rune{lamd, alaph}, []JoinForm{FormInit, FormFina}},
+		// An Alaph that is not last does not end the word: joined to the letter
+		// before it, it takes the medial form; after one that does not join, it
+		// is isolated.
+		{"alaph medial after beth", []rune{beth, alaph, beth}, []JoinForm{FormInit, FormMed2, FormIsol}},
+		{"alaph before alaph", []rune{beth, alaph, alaph}, []JoinForm{FormInit, FormMed2, FormFin2}},
+		{"alaph medial after dalath", []rune{dalath, alaph, beth}, []JoinForm{FormIsol, FormIsol, FormIsol}},
+		{"alaph medial after he", []rune{he, alaph, beth}, []JoinForm{FormIsol, FormIsol, FormIsol}},
+		{"alaph before zwj", []rune{beth, alaph, zwj}, []JoinForm{FormInit, FormMed2, FormNone}},
+		{"alaph before space", []rune{beth, alaph, ' '}, []JoinForm{FormInit, FormFina, FormNone}},
 	}
 	for _, c := range cases {
 		got := JoiningForms([]JoinForm{FormMedi}[:0], c.in)

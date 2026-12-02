@@ -30,7 +30,7 @@ func (d *Default) Features(pb *otlayout.PlanBuilder, c *Context) { pb.AddDefault
 // whole are decomposed, marks are put in canonical order, and pairs the face
 // has a composed glyph for are composed again.
 func (d *Default) Prepare(c *Context, t *Text) {
-	d.norm = shapeprep.Normalizer{Covers: c.Covers, Mode: shapeprep.NormCompose, Hebrew: d.hebrewMode}
+	d.norm = shapeprep.Normalizer{Covers: c.Covers, Mode: shapeprep.NormCompose, Hebrew: d.hebrewMode, NoHangulCompose: true}
 	d.normalize(t)
 }
 
@@ -144,9 +144,12 @@ func sortMarks(r []rune, src []int32) {
 	}
 }
 
-// IsDefaultIgnorable reports whether r has the Default_Ignorable_Code_Point
-// property (DerivedCoreProperties.txt, Unicode 17.0.0,
-// sha256 24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08).
+// IsDefaultIgnorable reports whether r is hidden as a default-ignorable
+// character. It is the Default_Ignorable_Code_Point property
+// (DerivedCoreProperties.txt, Unicode 17.0.0, sha256
+// 24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08) without
+// the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), which take up room
+// and are shown.
 func IsDefaultIgnorable(r rune) bool {
 	// Ranges, sorted: the list is short, so a binary search is enough.
 	lo, hi := 0, len(defaultIgnorable)
@@ -165,9 +168,9 @@ func IsDefaultIgnorable(r rune) bool {
 }
 
 var defaultIgnorable = [...][2]rune{
-	{0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C}, {0x115F, 0x1160}, {0x17B4, 0x17B5},
-	{0x180B, 0x180F}, {0x200B, 0x200F}, {0x202A, 0x202E}, {0x2060, 0x206F}, {0x3164, 0x3164},
-	{0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF0, 0xFFF8}, {0x1BCA0, 0x1BCA3},
+	{0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C}, {0x17B4, 0x17B5},
+	{0x180B, 0x180F}, {0x200B, 0x200F}, {0x202A, 0x202E}, {0x2060, 0x206F},
+	{0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFF0, 0xFFF8}, {0x1BCA0, 0x1BCA3},
 	{0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF},
 }
 

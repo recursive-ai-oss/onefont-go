@@ -261,3 +261,28 @@ func TestGSUBStagesAndOrder(t *testing.T) {
 		t.Errorf("pause called %d times", paused)
 	}
 }
+
+// Backtrack and lookahead glyphs are not held to the feature's mask: a
+// feature a shaper turns on for one glyph still sees the glyphs around it.
+func TestGSUBChainContextIgnoresMask(t *testing.T) {
+	sub := testLookup{1, 0, 0, [][]byte{single1(18, 1)}}
+	// Backtrack 3, input 1, lookahead 4.
+	st := asm([]any{3, 1, ref(0), 1, ref(1), 1, ref(2), 1, 0, 0}, cov1(3), cov1(1), cov1(4))
+	feats := []testFeature{{"test", []int{1}}}
+	tbl, err := ParseTable(layoutTable(feats, []testLookup{sub, {6, 0, 0, [][]byte{st}}}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := NewPlanBuilder(tbl, nil, nil, []Tag{TagOf("DFLT")}, nil)
+	pb.AddFeature(TagOf("test"), FeaturePerGlyph, 0)
+	p := pb.Build(nil)
+	mask, _, _ := p.FeatureMask(TagOf("test"))
+	b := &Buffer{}
+	for i, id := range []uint32{3, 1, 4} {
+		b.Add(rune('a'+i), id, uint32(i))
+	}
+	b.SetMask(p.GlobalMask())
+	b.Mask[1] |= mask // only the middle glyph takes part in the feature
+	p.ApplyGSUB(b)
+	expect(t, "ids", ids(b), []uint32{3, 19, 4})
+}
