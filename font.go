@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // Tag is an OpenType table tag: four ASCII bytes compared exactly.
@@ -121,8 +122,10 @@ type Face struct {
 	locaLong    bool
 	format      OutlineFormat
 
-	cmap cmapTable
-	kern []kernSubtable
+	cmap      cmapTable
+	cmapCache atomic.Pointer[cmapPages]
+	cmapCold  atomic.Uint32 // lookups made before cmapCache exists
+	kern      []kernSubtable
 
 	varOnce varState
 
