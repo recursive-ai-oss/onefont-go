@@ -219,6 +219,9 @@ func (c *ctx) ligate(gid uint32, pos *[maxContext]int, n int) {
 				}
 				in.LigID[b.idx] = ligID
 				in.LigComp[b.idx] = uint8(min(comps-lastNum+min(this, lastNum), 255))
+				// A mark that was itself a ligature now follows a component of
+				// this one; its own ligature state no longer counts.
+				in.Props[b.idx] &^= PropLigated
 			}
 			b.nextGlyph()
 		}
@@ -238,6 +241,7 @@ func (c *ctx) ligate(gid uint32, pos *[maxContext]int, n int) {
 			}
 			in.LigID[j] = ligID
 			in.LigComp[j] = uint8(min(comps-lastNum+min(this, lastNum), 255))
+			in.Props[j] &^= PropLigated
 		}
 	}
 }

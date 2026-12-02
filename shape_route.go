@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"recursiveai.org/go/onefont/internal/arabic"
+	"recursiveai.org/go/onefont/internal/complexshape"
 	"recursiveai.org/go/onefont/internal/shaping"
 	"recursiveai.org/go/onefont/internal/ucd"
 )
@@ -12,13 +13,13 @@ import (
 var (
 	newDefaultShaper                     = shaping.NewDefault
 	newHebrewShaper  shaping.Constructor = shaping.NewHebrew
-	newArabicShaper  shaping.Constructor = arabic.New         // Arabic, Syriac, N'Ko and the other cursive joining scripts
-	newIndicShaper   shaping.Constructor = shaping.NewDefault // Devanagari to Sinhala
-	newUSEShaper     shaping.Constructor = shaping.NewDefault // Universal Shaping Engine scripts
-	newKhmerShaper   shaping.Constructor = shaping.NewDefault
-	newMyanmarShaper shaping.Constructor = shaping.NewDefault
-	newThaiLaoShaper shaping.Constructor = shaping.NewDefault
-	newTibetanShaper shaping.Constructor = shaping.NewDefault
+	newArabicShaper  shaping.Constructor = arabic.New          // Arabic, Syriac, N'Ko and the other cursive joining scripts
+	newIndicShaper   shaping.Constructor = shaping.NewDefault  // Devanagari to Sinhala
+	newUSEShaper     shaping.Constructor = complexshape.NewUSE // Universal Shaping Engine scripts
+	newKhmerShaper   shaping.Constructor = complexshape.NewKhmer
+	newMyanmarShaper shaping.Constructor = complexshape.NewMyanmar
+	newThaiLaoShaper shaping.Constructor = complexshape.NewThaiLao
+	newTibetanShaper shaping.Constructor = complexshape.NewTibetan
 )
 
 // shaperKind names a shaper slot; slots are small numbers so a root-level
@@ -92,7 +93,12 @@ func shaperKindOf(s ucd.Script) shaperKind {
 		ucd.Script_Maka, ucd.Script_Soyo, ucd.Script_Zanb, ucd.Script_Kawi, ucd.Script_Khar,
 		ucd.Script_Egyp, ucd.Script_Dupl, ucd.Script_Tutg, ucd.Script_Gukh,
 		ucd.Script_Krai, ucd.Script_Sunu, ucd.Script_Diak, ucd.Script_Bhks, ucd.Script_Pauc,
-		ucd.Script_Nagm, ucd.Script_Onao, ucd.Script_Tayo:
+		ucd.Script_Nagm, ucd.Script_Onao, ucd.Script_Tayo,
+		// The rest of the Universal Shaping Engine document's script list.
+		ucd.Script_Berf, ucd.Script_Cpmn, ucd.Script_Elym, ucd.Script_Gara, ucd.Script_Kits,
+		ucd.Script_Marc, ucd.Script_Medf, ucd.Script_Hmnp, ucd.Script_Hmng, ucd.Script_Plrd,
+		ucd.Script_Sidt, ucd.Script_Sogo, ucd.Script_Tnsa, ucd.Script_Todr, ucd.Script_Tols,
+		ucd.Script_Toto, ucd.Script_Vith, ucd.Script_Wcho, ucd.Script_Yezi, ucd.Script_Tfng:
 		return kindUSE
 	}
 	return kindDefault
