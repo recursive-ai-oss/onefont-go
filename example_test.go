@@ -134,3 +134,52 @@ func ExampleFace_GlyphIndexVariation() {
 	fmt.Println(ok)
 	// Output: false
 }
+
+func ExampleFace_Instance() {
+	face, _ := onefont.Parse(fonttest.VariableTrueType(true))
+	for _, ax := range face.Axes() {
+		fmt.Println(ax.Tag, ax.Name, ax.Min, ax.Default, ax.Max)
+	}
+	bold, err := face.Instance(onefont.Variation{Tag: onefont.MakeTag("wght"), Value: 900})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(face.Advance(1), bold.Advance(1))
+	path, _ := bold.GlyphPath(1)
+	fmt.Println(path.Segments[0].Pts[0], path.Segments[2].Pts[0])
+	fmt.Println(bold.Coords())
+	// Output:
+	// wght Weight 100 400 900
+	// 600 700
+	// {-10 0} {560 800}
+	// [16384]
+}
+
+func ExampleFace_Normalize() {
+	face, _ := onefont.Parse(fonttest.VariableTrueType(false))
+	// 650 is halfway from the default to the maximum; the font's avar map
+	// moves 0.5 to 0.75. Out-of-range values clamp.
+	for _, w := range []float64{400, 650, 1500} {
+		c, _ := face.Normalize(onefont.Variation{Tag: onefont.MakeTag("wght"), Value: w})
+		fmt.Println(c)
+	}
+	// Output:
+	// [0]
+	// [12288]
+	// [16384]
+}
+
+func ExampleFace_NamedInstances() {
+	face, _ := onefont.Parse(fonttest.VariableTrueType(false))
+	for _, ni := range face.NamedInstances() {
+		fmt.Println(ni.Name, ni.Coords)
+	}
+	// Output: Bold [700]
+}
+
+func ExampleInstance_Metrics() {
+	face, _ := onefont.Parse(fonttest.VariableTrueType(true))
+	in, _ := face.InstanceAt([]int16{16384})
+	fmt.Println(face.Metrics().Ascender, in.Metrics().Ascender)
+	// Output: 800 830
+}

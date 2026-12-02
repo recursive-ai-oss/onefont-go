@@ -151,15 +151,7 @@ func truetypeWith(glyphs [][]byte, subs []CmapSub) []byte {
 	// Advances for glyphs 0 to 4; later glyphs reuse the last one.
 	hmtx := cat(u16(500), u16(0), u16(600), u16(10), u16(610), u16(20), u16(620), u16(30), u16(630), u16(40), u16(50), u16(60))
 	cmap := cmapTable(subs...)
-	name := nameTable([]NameRec{
-		{PlatformMac, 0, 0, 1, []byte("Mac Family")},
-		{PlatformWindows, 1, 0x409, 1, UTF16("Test Family")},
-		{PlatformWindows, 1, 0x409, 2, UTF16("Regular")},
-		{PlatformWindows, 1, 0x409, 4, UTF16("Test Family Regular")},
-		{PlatformWindows, 1, 0x409, 6, UTF16("TestFamily-Regular")},
-		{PlatformWindows, 1, 0x409, 16, UTF16("Test Typographic")},
-		{PlatformMac, 0, 0, 4, []byte("Caf\x8e")},
-	})
+	name := nameTable(BaseNames())
 	return Assemble(0x00010000, []Table{
 		{"head", head(1000, 1)}, {"hhea", hhea(5)}, {"maxp", maxp(len(glyphs))},
 		{"hmtx", hmtx}, {"cmap", cmap}, {"glyf", glyf}, {"loca", loca},
@@ -184,3 +176,16 @@ var Raw = struct {
 	Cmap12      func(map[int]int) []byte
 	SimpleGlyph func(ends []int, pts []GlyphPoint) []byte
 }{head, hhea, maxp, nameTable, cmap4, cmap12, simpleGlyph}
+
+// BaseNames returns the name records of TrueType().
+func BaseNames() []NameRec {
+	return []NameRec{
+		{PlatformMac, 0, 0, 1, []byte("Mac Family")},
+		{PlatformWindows, 1, 0x409, 1, UTF16("Test Family")},
+		{PlatformWindows, 1, 0x409, 2, UTF16("Regular")},
+		{PlatformWindows, 1, 0x409, 4, UTF16("Test Family Regular")},
+		{PlatformWindows, 1, 0x409, 6, UTF16("TestFamily-Regular")},
+		{PlatformWindows, 1, 0x409, 16, UTF16("Test Typographic")},
+		{PlatformMac, 0, 0, 4, []byte("Caf\x8e")},
+	}
+}

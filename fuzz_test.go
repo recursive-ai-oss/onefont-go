@@ -3,6 +3,7 @@ package onefont
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"recursiveai.org/go/onefont/internal/fonttest"
@@ -41,15 +42,45 @@ func exercise(t testing.TB, f *Face) {
 	for _, tag := range f.Tags() {
 		_ = f.Table(tag)
 	}
+	exerciseVariations(t, f)
+}
+
+// exerciseVariations reads the face at the ends and middle of its axes.
+func exerciseVariations(t testing.TB, f *Face) {
+	f.Axes()
+	f.NamedInstances()
+	for _, pos := range []float64{-1e9, 0, 0.5, 1, 1e9} {
+		var vars []Variation
+		for _, a := range f.Axes() {
+			v := a.Default + pos*(a.Max-a.Min)
+			vars = append(vars, Variation{a.Tag, v})
+		}
+		in, err := f.Instance(vars...)
+		if err != nil {
+			continue
+		}
+		in.Metrics()
+		for g := range min(f.NumGlyphs(), 32) {
+			var p1, p2 Path
+			e1 := in.Outline(GlyphID(g), &p1)
+			e2 := in.Outline(GlyphID(g), &p2)
+			if (e1 == nil) != (e2 == nil) || e1 == nil && !reflect.DeepEqual(p1.Segments, p2.Segments) {
+				t.Fatalf("glyph %d at %v: outline not deterministic", g, pos)
+			}
+			in.HMetrics(GlyphID(g))
+		}
+	}
 }
 
 func addSeeds(f *testing.F) {
 	f.Add(fonttest.TrueType())
 	f.Add(fonttest.CFF())
 	f.Add(fonttest.CFFCID())
+	f.Add(fonttest.VariableTrueType(true))
+	f.Add(fonttest.CFF2())
 	f.Add(fonttest.Collection(fonttest.TrueType(), fonttest.CFF()))
 	if dir := os.Getenv("ONEFONT_KIT_DIR"); dir != "" {
-		for _, pat := range []string{"fonts/hostile/*", "fonts/NotoSans-Subset-Regular.ttf", "fonts/NotoSansCJK-Subset.otf"} {
+		for _, pat := range []string{"fonts/hostile/*", "fonts/NotoSans-Subset-Regular.ttf", "fonts/NotoSansCJK-Subset.otf", "fonts/*Variable*"} {
 			m, _ := filepath.Glob(filepath.Join(dir, pat))
 			for _, p := range m {
 				if b, err := os.ReadFile(p); err == nil && len(b) < 200000 {
@@ -147,4 +178,52 @@ func TestKitFonts(t *testing.T) {
 			}
 		}
 	}
+}
+
+// FuzzGvar replaces the gvar table of a variable font, and the glyphs it
+// applies to, with arbitrary bytes.
+func FuzzGvar(f *testing.F) {
+	good := fonttest.VariableTrueType(true)
+	face, _ := Parse(good)
+	f.Add(face.Table(MakeTag("gvar")), square(), compositeOf(1, 1))
+	f.Fuzz(func(t *testing.T, gvar, a, b []byte) {
+		font := fonttest.With(fonttest.Custom([][]byte{nil, a, b, square()}),
+			fonttest.Table{Tag: "fvar", Data: fonttest.Fvar([]fonttest.AxisDef{{Tag: "wght", Min: 100, Def: 400, Max: 900}})},
+			fonttest.Table{Tag: "gvar", Data: gvar})
+		fc, err := Parse(font)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exercise(t, fc)
+	})
+}
+
+// FuzzVarTables replaces HVAR, MVAR and avar of a variable font.
+func FuzzVarTables(f *testing.F) {
+	f.Add(fonttest.Hvar(fonttest.CFF2Store(), fonttest.IndexMap(2, [][2]int{{0, 0}, {0, 1}}), nil),
+		fonttest.Mvar(fonttest.CFF2Store(), fonttest.MvarRecord{Tag: "hasc"}), fonttest.Avar([][2]float64{{-1, -1}, {0, 0}, {1, 1}}))
+	f.Fuzz(func(t *testing.T, hvar, mvar, avar []byte) {
+		font := fonttest.With(fonttest.VariableTrueType(false),
+			fonttest.Table{Tag: "HVAR", Data: hvar}, fonttest.Table{Tag: "MVAR", Data: mvar}, fonttest.Table{Tag: "avar", Data: avar})
+		fc, err := Parse(font)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exercise(t, fc)
+	})
+}
+
+// FuzzCFF2 puts arbitrary charstring, subroutine and global subroutine bytes
+// into a CFF2 font and draws them at several instances.
+func FuzzCFF2(f *testing.F) {
+	cs := fonttest.CharString
+	f.Add(fonttest.CFF2Glyphs()[1], cs(10, fonttest.OpHlineto, fonttest.OpReturn), cs(fonttest.OpReturn))
+	f.Add(fonttest.CFF2Glyphs()[2], cs(), cs())
+	f.Fuzz(func(t *testing.T, main, local, global []byte) {
+		fc, err := Parse(fonttest.CustomCFF2([][]byte{nil, main}, [][]byte{global}, [][]byte{local}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exercise(t, fc)
+	})
 }

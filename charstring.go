@@ -8,7 +8,9 @@ import "math"
 // fonts in the wild need, and the total work per glyph is capped so a
 // subroutine that calls itself twice at every level cannot run for ever.
 const (
-	csStackMax   = 96
+	csStackMax   = 513 // the CFF2 limit; CFF1 charstrings stop at csStack1Max
+	csStack1Max  = 96
+	csScalarsMax = 512 // blend needs n*(k+1) <= 513 operands, so k < 513
 	csCallMax    = 16
 	csStepsMax   = 1 << 18
 	csTransients = 32
@@ -28,6 +30,7 @@ type charstring struct {
 
 	stack [csStackMax]float64
 	sp    int
+	limit int // argument stack depth: csStack1Max for CFF, csStackMax for CFF2
 	trans [csTransients]float64
 
 	calls [csCallMax]csFrame
@@ -38,6 +41,44 @@ type charstring struct {
 	stems     int
 	haveWidth bool
 	steps     int
+
+	// CFF2 variation: blend scales its deltas by the scalars of the regions
+	// of the item variation data subtable vsindex selects.
+	cff2   bool
+	coords []int16
+	scal   [csScalarsMax]float64
+	nscal  int
+}
+
+// reset prepares the interpreter for one glyph of font c with private data
+// priv. It sets only what a run reads, so a pooled charstring is reused
+// without clearing its large arrays.
+func (c *charstring) reset(font *cffFont, priv *cffPrivate, sink PathSink, coords []int16) error {
+	c.font, c.local, c.sink = font, &priv.subrs, sink
+	c.sp, c.depth, c.steps, c.stems = 0, 0, 0, 0
+	c.x, c.y, c.open = 0, 0, false
+	c.cff2, c.coords, c.nscal = font.cff2, coords, 0
+	c.haveWidth = font.cff2 // CFF2 charstrings carry no width
+	c.limit = csStack1Max
+	if font.cff2 {
+		c.limit = csStackMax
+		return c.vsindex(priv.vsindex)
+	}
+	return nil
+}
+
+// vsindex selects the item variation data subtable whose regions blend uses.
+func (c *charstring) vsindex(i int) error {
+	st := c.font.store
+	if st == nil {
+		c.nscal = 0
+		return nil
+	}
+	if i < 0 || i >= st.NumSets() || st.NumRegions(i) > csScalarsMax {
+		return c.fail("vsindex outside the variation store")
+	}
+	c.nscal = len(st.Scalars(i, c.coords, c.scal[:0]))
+	return nil
 }
 
 func subrBias(n int) int {
@@ -53,7 +94,7 @@ func subrBias(n int) int {
 func (c *charstring) fail(detail string) error { return invalid("CFF charstring", detail) }
 
 func (c *charstring) push(v float64) error {
-	if c.sp >= csStackMax {
+	if c.sp >= c.limit {
 		return c.fail("argument stack overflow")
 	}
 	c.stack[c.sp] = v
@@ -322,6 +363,30 @@ func (c *charstring) operator(op int, cur *csFrame) (done bool, err error) {
 		c.calls[c.depth] = *cur
 		c.depth++
 		*cur = csFrame{code: code}
+	case 15: // vsindex (CFF2)
+		if !c.cff2 || c.sp < 1 {
+			return false, c.fail("vsindex outside CFF2 or without an argument")
+		}
+		c.sp--
+		return false, c.vsindex(int(c.stack[c.sp]))
+	case 16: // blend (CFF2): n defaults, then n*k region deltas
+		if !c.cff2 || c.sp < 1 {
+			return false, c.fail("blend outside CFF2 or without an argument")
+		}
+		c.sp--
+		n, k := int(c.stack[c.sp]), c.nscal
+		if n < 0 || n > c.sp || n*(k+1) > c.sp {
+			return false, c.fail("blend arguments missing")
+		}
+		base := c.sp - n*(k+1)
+		for i := range n {
+			v := c.stack[base+i]
+			for j := range k {
+				v += c.scal[j] * c.stack[base+n+i*k+j]
+			}
+			c.stack[base+i] = v
+		}
+		c.sp = base + n
 	case 11: // return
 		if c.depth == 0 {
 			return false, c.fail("return outside a subroutine")

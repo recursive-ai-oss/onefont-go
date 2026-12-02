@@ -163,3 +163,30 @@ func TestConcurrentUse(t *testing.T) {
 		<-done
 	}
 }
+
+func TestConcurrentInstances(t *testing.T) {
+	faces := []*Face{mustParse(t, fonttest.VariableTrueType(true)), mustParse(t, fonttest.CFF2())}
+	done := make(chan struct{})
+	for w := range 8 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for range 200 {
+				for _, f := range faces {
+					in, err := f.Instance(Variation{MakeTag("wght"), float64(100 + 100*w)})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					for g := range GlyphID(f.NumGlyphs()) {
+						var p Path
+						_ = in.Outline(g, &p)
+						in.Advance(g)
+					}
+				}
+			}
+		}()
+	}
+	for range 8 {
+		<-done
+	}
+}
