@@ -224,7 +224,11 @@ func (c *ctx) matchProps(p uint32, gid uint32) bool {
 		return false
 	}
 	if p&PropMark != 0 {
-		if c.flag&lookupFlagUseMarkSet != 0 {
+		// A font with no GDEF table has no mark filtering sets to consult; the
+		// reference shaper then processes every mark (or, with a mark
+		// attachment type, the marks of that type) as if the set flag were
+		// clear.
+		if c.flag&lookupFlagUseMarkSet != 0 && c.gdef != nil {
 			return c.gdef.InMarkSet(c.markSet, gid)
 		}
 		if m := uint32(c.flag >> 8); m != 0 {
@@ -462,13 +466,31 @@ func (c *ctx) applyRecords(recs []byte, nrec int, pos *[maxContext]int, count, e
 		}
 		before := b.combined()
 		c.recurse(li)
-		if d := b.combined() - before; d != 0 {
-			for j := range count {
-				if pp[j] > p {
-					pp[j] = max(pp[j]+d, p)
-				}
+		d := b.combined() - before
+		if d == 0 {
+			continue
+		}
+		endP = max(endP+d, p)
+		// The run changed length, so the later records' indices must still
+		// name the glyphs of the run as it now stands: glyphs the lookup added
+		// take the next indices, glyphs it removed give theirs up, and the
+		// rest move by the difference.
+		next := si + 1
+		if d > 0 {
+			if d+count > maxContext {
+				break
 			}
-			endP = max(endP+d, p)
+		} else {
+			d = max(d, next-count)
+			next -= d
+		}
+		copy(pp[next+d:], pp[next:count])
+		next += d
+		for j := si + 1; j < next; j++ {
+			pp[j] = pp[j-1] + 1
+		}
+		for ; next < count; next++ {
+			pp[next] += d
 		}
 	}
 	c.moveTo(min(endP, b.combined()))

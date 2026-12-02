@@ -48,7 +48,7 @@ var kerningShapers sync.Pool
 // function [Kerning] defines it, reusing the Shaper's lookup plans.
 func (s *Shaper) Kerning(font ShapeFont, left, right GlyphID) int {
 	if s.glyphFn == nil {
-		*s = *NewShaper()
+		s.init()
 	}
 	if font == nil {
 		return 0

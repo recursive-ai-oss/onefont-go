@@ -36,7 +36,7 @@ type TextRun struct {
 func (s *Shaper) ShapeRuns(text string, font ShapeFont, runs []TextRun, opts ...ShapeOption) iter.Seq2[TextRun, *Run] {
 	return func(yield func(TextRun, *Run) bool) {
 		if s.glyphFn == nil {
-			*s = *NewShaper()
+			s.init()
 		}
 		s.params = shapeParams{features: s.params.features[:0]}
 		for _, o := range opts {
