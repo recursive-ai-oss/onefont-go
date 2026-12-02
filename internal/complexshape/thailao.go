@@ -5,6 +5,7 @@
 package complexshape
 
 import (
+	"recursiveai.org/go/onefont/internal/otlayout"
 	"recursiveai.org/go/onefont/internal/shaping"
 )
 
@@ -44,9 +45,8 @@ func isThaiLaoAbove(r rune) bool {
 // splitAm replaces each SARA AM by its two parts and moves the first part in
 // front of the above marks just before it. The parts, the marks the ring
 // passes and the marks typed after the vowel all take the cluster of the
-// character before the group (or of the first passed mark when the vowel
-// starts the text), so the whole group stays in the consonant's cluster and
-// cluster values keep their order.
+// character before the group, which Setup arranges. Both parts keep the
+// source index of the vowel, so they report it as their origin.
 func (s *ThaiLao) splitAm(t *shaping.Text) {
 	has := false
 	for _, r := range t.Runes {
@@ -59,17 +59,10 @@ func (s *ThaiLao) splitAm(t *shaping.Text) {
 		return
 	}
 	out, src := s.runes[:0], s.src[:0]
-	own, follow := int32(0), false // follow: marks after a vowel take own
 	for i, r := range t.Runes {
 		if r != 0x0E33 && r != 0x0EB3 {
-			x := t.Src[i]
-			if follow && shaping.IsMark(r) {
-				x = own
-			} else {
-				follow = false
-			}
 			out = append(out, r)
-			src = append(src, x)
+			src = append(src, t.Src[i])
 			continue
 		}
 		nik, aa := rune(0x0E4D), rune(0x0E32)
@@ -80,22 +73,52 @@ func (s *ThaiLao) splitAm(t *shaping.Text) {
 		for at > 0 && isThaiLaoAbove(out[at-1]) {
 			at--
 		}
-		own = t.Src[i]
-		switch {
-		case at > 0:
-			own = src[at-1]
-		case at < len(out):
-			own = src[at]
-		}
-		follow = true
 		out = append(out, 0)
 		src = append(src, 0)
 		copy(out[at+1:], out[at:])
 		copy(src[at+1:], src[at:])
-		out[at], src[at] = nik, own
+		out[at], src[at] = nik, t.Src[i]
 		out = append(out, aa)
-		src = append(src, own)
+		src = append(src, t.Src[i])
 	}
 	t.Runes, s.runes = out, t.Runes
 	t.Src, s.src = src, t.Src
+}
+
+// Setup puts the parts of each split SARA AM, the marks the ring passed and
+// the marks typed after the vowel in the cluster of the character before the
+// group (of the first passed mark when the vowel starts the text), so the
+// whole group stays in the consonant's cluster and cluster values keep their
+// order.
+func (s *ThaiLao) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buffer) {
+	for j := 1; j < len(b.ID); j++ {
+		if cp := b.Cp[j]; cp != 0x0E32 && cp != 0x0EB2 {
+			continue
+		}
+		i := j - 1
+		for i >= 0 && b.Src[i] != b.Src[j] {
+			if cp := b.Cp[i]; !isThaiLaoAbove(rune(cp)) {
+				i = -1
+				break
+			}
+			i--
+		}
+		if i < 0 || (b.Cp[i] != 0x0E4D && b.Cp[i] != 0x0ECD) {
+			continue
+		}
+		home := b.Cluster[j]
+		switch {
+		case i > 0:
+			home = b.Cluster[i-1]
+		case i+1 < j:
+			home = b.Cluster[i+1]
+		}
+		old := b.Cluster[j]
+		for k := i; k <= j; k++ {
+			b.Cluster[k] = home
+		}
+		for k := j + 1; k < len(b.ID) && b.Cluster[k] == old; k++ {
+			b.Cluster[k] = home
+		}
+	}
 }

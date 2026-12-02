@@ -98,6 +98,10 @@ const (
 	PropLigated     uint32 = 0x20 // produced by a ligature substitution
 	PropMultiplied  uint32 = 0x40 // one of several glyphs from a multiple substitution
 
+	// PropLigatureSubst marks a glyph a ligature lookup produced, including a
+	// base and marks ligated into the base, which PropLigated leaves out.
+	PropLigatureSubst uint32 = 0x80
+
 	// Set by the shaper from the character the glyph came from.
 	PropDefaultIgnorable uint32 = 0x100
 	PropZWNJ             uint32 = 0x200

@@ -4,6 +4,7 @@ import (
 	"recursiveai.org/go/onefont/internal/arabic"
 	"recursiveai.org/go/onefont/internal/complexshape"
 	"recursiveai.org/go/onefont/internal/hangul"
+	"recursiveai.org/go/onefont/internal/indic"
 	"recursiveai.org/go/onefont/internal/shaping"
 	"recursiveai.org/go/onefont/internal/ucd"
 )
@@ -15,7 +16,7 @@ var (
 	newDefaultShaper                     = shaping.NewDefault
 	newHebrewShaper  shaping.Constructor = shaping.NewHebrew
 	newArabicShaper  shaping.Constructor = arabic.New          // Arabic, Syriac, N'Ko and the other cursive joining scripts
-	newIndicShaper   shaping.Constructor = shaping.NewDefault  // Devanagari to Sinhala
+	newIndicShaper   shaping.Constructor = indic.New           // Devanagari to Sinhala
 	newUSEShaper     shaping.Constructor = complexshape.NewUSE // Universal Shaping Engine scripts
 	newKhmerShaper   shaping.Constructor = complexshape.NewKhmer
 	newMyanmarShaper shaping.Constructor = complexshape.NewMyanmar

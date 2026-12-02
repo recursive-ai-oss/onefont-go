@@ -151,7 +151,7 @@ func (s *Shaper) stretch(c *shaping.Context, b *otlayout.Buffer, i, j int) int {
 // per-glyph slice.
 func insertCopies(b *otlayout.Buffer, at, n int) {
 	rep := func(s []uint32) []uint32 { return slices.Insert(s, at+1, slices.Repeat([]uint32{s[at]}, n)...) }
-	b.ID, b.Cluster, b.Mask, b.Props, b.Cp = rep(b.ID), rep(b.Cluster), rep(b.Mask), rep(b.Props), rep(b.Cp)
+	b.ID, b.Cluster, b.Mask, b.Props, b.Cp, b.Src = rep(b.ID), rep(b.Cluster), rep(b.Mask), rep(b.Props), rep(b.Cp), rep(b.Src)
 	b.Syllable = slices.Insert(b.Syllable, at+1, slices.Repeat([]uint8{b.Syllable[at]}, n)...)
 	b.LigID = slices.Insert(b.LigID, at+1, slices.Repeat([]uint16{b.LigID[at]}, n)...)
 	b.LigComp = slices.Insert(b.LigComp, at+1, slices.Repeat([]uint8{b.LigComp[at]}, n)...)
@@ -167,6 +167,7 @@ func reverseGlyphs(b *otlayout.Buffer, i, j int) {
 	slices.Reverse(b.Mask[i:j])
 	slices.Reverse(b.Props[i:j])
 	slices.Reverse(b.Cp[i:j])
+	slices.Reverse(b.Src[i:j])
 	slices.Reverse(b.Syllable[i:j])
 	slices.Reverse(b.LigID[i:j])
 	slices.Reverse(b.LigComp[i:j])

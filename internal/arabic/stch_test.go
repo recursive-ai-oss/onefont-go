@@ -19,8 +19,10 @@ func stchBuffer(dir otlayout.Direction, letters ...uint32) *otlayout.Buffer {
 	for _, g := range []uint32{235, 238, 237, 238, 236} {
 		b.Add(abbreviationMark, g, 0)
 	}
+	clear(b.Src) // the pieces of one mark all stand for that one character
 	for i, g := range letters {
 		b.Add(0x712, g, uint32(i+1))
+		b.Src[len(b.Src)-1] = uint32(i + 1)
 	}
 	b.PreparePositions()
 	for i, g := range b.ID {
@@ -63,7 +65,12 @@ func TestStretch(t *testing.T) {
 				t.Errorf("%s: piece %d has advance %d, cluster %d", c.name, i, b.Ax[i], b.Cluster[i])
 			}
 		}
-		if len(b.Ax) != b.Len() || len(b.AttachChain) != b.Len() || len(b.Syllable) != b.Len() {
+		for i := range n {
+			if b.Src[i] != 0 {
+				t.Errorf("%s: piece %d lost its source index: %d", c.name, i, b.Src[i])
+			}
+		}
+		if len(b.Src) != b.Len() || len(b.Ax) != b.Len() || len(b.AttachChain) != b.Len() || len(b.Syllable) != b.Len() {
 			t.Errorf("%s: slices out of step", c.name)
 		}
 	}

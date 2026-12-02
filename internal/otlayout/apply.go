@@ -303,7 +303,7 @@ func (c *ctx) next(g *Glyphs, i int, m *matcher, k int, context bool, syllable u
 		if s == skipYes {
 			continue
 		}
-		if r, ok := c.test(g, i, m, k, context, syllable); ok {
+		if r, ok := c.test(g, i, m, k, syllable, context); ok {
 			if r || s == skipNo {
 				return i
 			}
@@ -327,7 +327,7 @@ func (c *ctx) prev(g *Glyphs, i int, m *matcher, k int, context bool, syllable u
 		if s == skipYes {
 			continue
 		}
-		if r, ok := c.test(g, i, m, k, context, syllable); ok {
+		if r, ok := c.test(g, i, m, k, syllable, context); ok {
 			if r || s == skipNo {
 				return i
 			}
@@ -339,11 +339,12 @@ func (c *ctx) prev(g *Glyphs, i int, m *matcher, k int, context bool, syllable u
 
 // test checks mask, syllable and the pattern for glyph i. ok is false for a
 // mismatch. matched is true when a pattern matched and false when there was
-// no pattern to test (the glyph is only a candidate). Backtrack and lookahead
-// glyphs (context) are not held to the lookup's feature mask: a feature that
-// only some glyphs have still sees the glyphs around them.
-func (c *ctx) test(g *Glyphs, i int, m *matcher, k int, context bool, syllable uint8) (matched, ok bool) {
-	if (!context && g.Mask[i]&c.mask == 0) || (syllable != 0 && g.Syllable[i] != syllable) {
+// no pattern to test (the glyph is only a candidate).
+//
+// Backtrack and lookahead glyphs (context) match whatever their mask: the
+// mask says which glyphs a feature substitutes, not which it may look at.
+func (c *ctx) test(g *Glyphs, i int, m *matcher, k int, syllable uint8, context bool) (matched, ok bool) {
+	if !context && (g.Mask[i]&c.mask == 0 || (syllable != 0 && g.Syllable[i] != syllable)) {
 		return false, false
 	}
 	if m == nil {

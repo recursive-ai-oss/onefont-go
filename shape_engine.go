@@ -38,6 +38,7 @@ type Shaper struct {
 
 	runes   []rune
 	cluster []uint32 // cluster value (byte offset) per input rune
+	offsets []int    // byte offset per input rune, kept only for WithOrigins
 	feats   []otlayout.Feature
 
 	shapers [numShaperKinds]shaping.Shaper
@@ -78,10 +79,19 @@ func (s *Shaper) advance(g uint32) int32 {
 // substitution and positioning keep work, nesting and growth budgets, and a
 // lookup that would exceed one stops being applied.
 func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOption) error {
-	dst.reset()
 	if s.glyphFn == nil {
 		*s = *NewShaper()
 	}
+	s.params = shapeParams{features: s.params.features[:0]}
+	for _, o := range opts {
+		o(&s.params)
+	}
+	return s.shapeWithParams(dst, text, font)
+}
+
+// shapeWithParams shapes with s.params as set by the caller.
+func (s *Shaper) shapeWithParams(dst *Run, text string, font ShapeFont) error {
+	dst.reset()
 	if font == nil {
 		return ErrShape
 	}
@@ -93,10 +103,6 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 		return ErrShape
 	}
 	s.face, s.inst = face, inst
-	s.params = shapeParams{features: s.params.features[:0]}
-	for _, o := range opts {
-		o(&s.params)
-	}
 	s.decode(text)
 	n := len(s.runes)
 	if n == 0 {
@@ -112,7 +118,19 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 	}
 	dst.Script = script.Code()
 
-	e := s.plan(script, dir)
+	// A right-to-left run of a script that reads left to right (Hebrew
+	// points shaped as Latin, say) is shaped the way the script reads: the
+	// text is turned around cluster by cluster, shaped as left to right, and
+	// the glyphs stay in that order, which is the visual order the caller
+	// asked for. Glyphs of one cluster keep their logical order. Lookups
+	// that look at neighbours then see them in reading order.
+	shapeDir := dir
+	if dir == otlayout.RTL && nativeLTR(script) {
+		s.reverseClusters()
+		shapeDir = otlayout.LTR
+	}
+
+	e := s.plan(script, shapeDir)
 	sh := s.shaper(shaperKindOf(script))
 	c := &e.ctx
 	c.Glyph, c.Covers, c.Advance = s.glyphFn, s.coversFn, s.advanceFn
@@ -128,8 +146,8 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 	// Step 2: characters to glyphs.
 	b := &s.buf
 	b.Reset()
-	b.Dir = dir
-	s.mapGlyphs(dir == otlayout.RTL)
+	b.Dir = shapeDir
+	s.mapGlyphs(shapeDir == otlayout.RTL)
 	b.InitGlyphProps(c.GDEF)
 	b.SetMask(e.plan.GlobalMask())
 	sh.Setup(c, e.plan, b)
@@ -148,7 +166,7 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 	sh.Finish(c, b)
 	s.cleanUp(beh)
 
-	if dir == otlayout.RTL {
+	if shapeDir == otlayout.RTL {
 		b.Reverse()
 	}
 	s.output(dst)
@@ -158,23 +176,34 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 // decode reads text into runes with their cluster values. Invalid bytes
 // become U+FFFD, one each.
 func (s *Shaper) decode(text string) {
-	s.runes, s.cluster = s.runes[:0], s.cluster[:0]
+	s.runes, s.cluster, s.offsets = s.runes[:0], s.cluster[:0], s.offsets[:0]
 	var prev rune
+	ri := 0 // regional indicators in a row before this character
 	for off, r := range text {
 		cl := uint32(off)
-		if n := len(s.runes); n > 0 && isContinuation(r, prev) {
+		isRI := r >= 0x1F1E6 && r <= 0x1F1FF
+		if !isRI {
+			ri = 0
+		}
+		if n := len(s.runes); n > 0 && (isContinuation(r, prev) || isRI && ri%2 == 1) {
 			cl = s.cluster[n-1]
+		}
+		if isRI {
+			ri++
 		}
 		s.runes = append(s.runes, r)
 		s.cluster = append(s.cluster, cl)
+		if s.params.origins {
+			s.offsets = append(s.offsets, off)
+		}
 		prev = r
 	}
 }
 
 // isContinuation reports whether r joins the cluster of the character before
 // it (prev) at HarfBuzz's default cluster level: combining marks, the zero
-// width joiner, emoji modifiers, tag characters, and a pictograph after a
-// joiner.
+// width joiner, emoji modifiers, tag characters, a pictograph after a
+// joiner, and (decided by the caller's pair count) a regional indicator.
 func isContinuation(r, prev rune) bool {
 	switch {
 	case r < 0x300:
@@ -197,6 +226,9 @@ func (s *Shaper) pickScript() ucd.Script {
 		if sc := ucd.ScriptOf(r); scriptShapable(sc) {
 			return sc
 		}
+	}
+	if sc, ok := scriptFromCode(s.params.carried); ok && scriptShapable(sc) {
+		return sc
 	}
 	return ucd.Script_Zyyy
 }
@@ -362,6 +394,7 @@ func (s *Shaper) mapGlyphs(rtl bool) {
 			}
 		}
 		b.Add(r, g, s.cluster[s.text.Src[i]])
+		b.Src[len(b.Src)-1] = uint32(s.text.Src[i])
 		var p uint32
 		switch {
 		case r == 0x200C:
@@ -445,4 +478,52 @@ func (s *Shaper) output(dst *Run) {
 	dst.AdvanceY = append(dst.AdvanceY, b.Ay...)
 	dst.OffsetX = append(dst.OffsetX, b.Dx...)
 	dst.OffsetY = append(dst.OffsetY, b.Dy...)
+	if s.params.origins {
+		for _, k := range b.Src {
+			dst.Origins = append(dst.Origins, s.offsets[min(int(k), len(s.offsets)-1)])
+		}
+	}
+}
+
+// nativeLTR reports whether script is one that reads left to right, as
+// opposed to a right-to-left script or one with no direction (Common).
+func nativeLTR(script ucd.Script) bool {
+	if !scriptShapable(script) {
+		return false
+	}
+	switch script {
+	case ucd.Script_Arab, ucd.Script_Hebr, ucd.Script_Syrc, ucd.Script_Thaa, ucd.Script_Cprt, ucd.Script_Khar,
+		ucd.Script_Phnx, ucd.Script_Nkoo, ucd.Script_Lydi, ucd.Script_Avst, ucd.Script_Armi, ucd.Script_Phli,
+		ucd.Script_Prti, ucd.Script_Sarb, ucd.Script_Orkh, ucd.Script_Samr, ucd.Script_Mand, ucd.Script_Merc,
+		ucd.Script_Mero, ucd.Script_Mani, ucd.Script_Mend, ucd.Script_Nbat, ucd.Script_Narb, ucd.Script_Palm,
+		ucd.Script_Phlp, ucd.Script_Hatr, ucd.Script_Adlm, ucd.Script_Rohg, ucd.Script_Sogo, ucd.Script_Sogd,
+		ucd.Script_Elym, ucd.Script_Chrs, ucd.Script_Yezi, ucd.Script_Ougr:
+		return false
+	}
+	return true
+}
+
+// reverseClusters turns the decoded text around cluster by cluster: the
+// clusters come in reverse order, each keeping its own characters in order.
+func (s *Shaper) reverseClusters() {
+	n := len(s.runes)
+	rev := func(lo, hi int) {
+		for i, j := lo, hi-1; i < j; i, j = i+1, j-1 {
+			s.runes[i], s.runes[j] = s.runes[j], s.runes[i]
+			s.cluster[i], s.cluster[j] = s.cluster[j], s.cluster[i]
+			if len(s.offsets) == n {
+				s.offsets[i], s.offsets[j] = s.offsets[j], s.offsets[i]
+			}
+		}
+	}
+	rev(0, n)
+	// The whole turn reversed every cluster's inside too; turn those back.
+	for i := 0; i < n; {
+		j := i + 1
+		for j < n && s.cluster[j] == s.cluster[i] {
+			j++
+		}
+		rev(i, j)
+		i = j
+	}
 }
