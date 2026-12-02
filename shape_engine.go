@@ -1,6 +1,8 @@
 package onefont
 
 import (
+	"fmt"
+
 	"recursiveai.org/go/onefont/internal/otlayout"
 	"recursiveai.org/go/onefont/internal/shaping"
 	"recursiveai.org/go/onefont/internal/ucd"
@@ -42,6 +44,9 @@ type Shaper struct {
 	offsets []int    // byte offset per input rune, kept only for WithOrigins
 	feats   []otlayout.Feature
 
+	bidi  Bidi          // scratch of ShapeText
+	chain FallbackChain // scratch of ShapeText: the splitting state
+
 	shapers [numShaperKinds]shaping.Shaper
 	plans   [planCacheSize]planEntry
 	nplans  int
@@ -73,9 +78,9 @@ func (s *Shaper) glyph(r rune) uint32 { return uint32(s.face.GlyphIndex(r)) }
 
 func (s *Shaper) advance(g uint32) int32 {
 	if s.inst != nil {
-		return int32(s.inst.Advance(GlyphID(g)))
+		return s.inst.Advance(GlyphID(g))
 	}
-	return int32(s.face.Advance(GlyphID(g)))
+	return s.face.Advance(GlyphID(g))
 }
 
 // Shape shapes text with font into dst, replacing what dst held. See [Shape]
@@ -87,7 +92,7 @@ func (s *Shaper) advance(g uint32) int32 {
 // lookup that would exceed the work or nesting budget stops being applied;
 // one that would grow the run past its limit makes Shape return [ErrLimit]
 // (see [Shape] for the limits).
-func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOption) error {
+func (s *Shaper) Shape(dst *Run, text string, font Font, opts ...ShapeOption) error {
 	if s.glyphFn == nil {
 		s.init()
 	}
@@ -99,17 +104,17 @@ func (s *Shaper) Shape(dst *Run, text string, font ShapeFont, opts ...ShapeOptio
 }
 
 // shapeWithParams shapes with s.params as set by the caller.
-func (s *Shaper) shapeWithParams(dst *Run, text string, font ShapeFont) error {
+func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	dst.reset()
 	if font == nil {
-		return ErrShape
+		return fmt.Errorf("%w: no font", ErrInvalidArgument)
 	}
 	face, inst := font.shapeFont()
 	if face == nil {
-		return ErrShape
+		return fmt.Errorf("%w: no font", ErrInvalidArgument)
 	}
 	if len(text) > maxShapeText {
-		return ErrShape
+		return fmt.Errorf("%w: text of %d bytes is longer than %d", ErrLimit, len(text), maxShapeText)
 	}
 	s.face, s.inst = face, inst
 	s.decode(text)
@@ -441,7 +446,7 @@ func (s *Shaper) legacyKern() {
 		if b.Props[i]&otlayout.PropMark != 0 || b.Props[i+1]&otlayout.PropMark != 0 {
 			continue
 		}
-		k := int32(s.face.Kern(GlyphID(b.ID[i]), GlyphID(b.ID[i+1])))
+		k := s.face.LegacyKern(GlyphID(b.ID[i]), GlyphID(b.ID[i+1]))
 		if k == 0 {
 			continue
 		}

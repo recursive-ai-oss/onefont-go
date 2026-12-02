@@ -6,14 +6,7 @@ import (
 	"recursiveai.org/go/onefont/internal/segment"
 )
 
-// GlyphMapper is what a fallback chain asks of a font: the glyph for a code
-// point, with 0 meaning the font has none. *Face implements it; so can any
-// other font-like value, such as a variable-font instance.
-type GlyphMapper interface {
-	GlyphIndex(r rune) GlyphID
-}
-
-// FontRun is a stretch of text drawn with one font of a chain: the range
+// FontRun is a stretch of text drawn with one font of a chain: the byte range
 // [Start, End) and the index of the chosen font in the chain.
 type FontRun struct {
 	Start, End int
@@ -42,25 +35,26 @@ type FontRun struct {
 //
 // A FallbackChain keeps scratch buffers between calls and is not safe for
 // concurrent use; the fonts themselves must be safe for the concurrency you
-// use them with (a *Face is immutable). Shaping each run with its own font is
-// left to the caller: the runs say which font to use for which text.
+// use them with (a *Face and an *Instance are immutable). The runs say which
+// font to use for which text; [FallbackChain.ShapeRuns] shapes them, and
+// [Shaper.ShapeText] adds bidi.
 type FallbackChain struct {
-	fonts []GlyphMapper
+	fonts []Font
 	seg   segment.Segmenter
 	cuts  []int
 }
 
 // NewFallbackChain returns a chain over fonts, in order of preference. The
 // slice is copied.
-func NewFallbackChain(fonts ...GlyphMapper) *FallbackChain {
-	return &FallbackChain{fonts: append([]GlyphMapper(nil), fonts...)}
+func NewFallbackChain(fonts ...Font) *FallbackChain {
+	return &FallbackChain{fonts: append([]Font(nil), fonts...)}
 }
 
 // Len returns the number of fonts in the chain.
 func (c *FallbackChain) Len() int { return len(c.fonts) }
 
 // Font returns font i of the chain, or nil when i is out of range.
-func (c *FallbackChain) Font(i int) GlyphMapper {
+func (c *FallbackChain) Font(i int) Font {
 	if i < 0 || i >= len(c.fonts) {
 		return nil
 	}
@@ -80,14 +74,6 @@ func (c *FallbackChain) AppendRuns(dst []FontRun, text string) []FontRun {
 		dst[i].Start, dst[i].End = offs[dst[i].Start], offs[dst[i].End]
 	}
 	return dst
-}
-
-// AppendRunsRunes is AppendRuns for runes, with rune indices.
-func (c *FallbackChain) AppendRunsRunes(dst []FontRun, text []rune) []FontRun {
-	if len(c.fonts) == 0 {
-		return dst
-	}
-	return c.appendRuns(dst, text)
 }
 
 func (c *FallbackChain) appendRuns(dst []FontRun, text []rune) []FontRun {
@@ -148,6 +134,6 @@ func (c *FallbackChain) Runs(text string) iter.Seq[FontRun] {
 
 // FontRuns splits text over fonts with a new chain; see FallbackChain for the
 // rule. Offsets are bytes.
-func FontRuns(text string, fonts ...GlyphMapper) iter.Seq[FontRun] {
+func FontRuns(text string, fonts ...Font) iter.Seq[FontRun] {
 	return NewFallbackChain(fonts...).Runs(text)
 }

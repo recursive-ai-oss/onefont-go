@@ -66,11 +66,11 @@ func FuzzShape(f *testing.F) {
 		if err != nil {
 			return
 		}
-		var sf ShapeFont = face
+		var sf Font = face
 		if face.IsVariable() && flags&4 != 0 {
 			var vars []Variation
 			for _, a := range face.Axes() {
-				vars = append(vars, Variation{a.Tag, a.Min + (a.Max-a.Min)*float64(flags>>3&7)/7})
+				vars = append(vars, Variation{a.Tag, a.Min + (a.Max-a.Min)*float32(flags>>3&7)/7})
 			}
 			if in, err := face.Instance(vars...); err == nil {
 				sf = in

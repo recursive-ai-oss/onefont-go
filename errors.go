@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// The three classes of failure a font can cause. Every error returned while
+// The four classes of failure a font can cause. Every error returned while
 // reading a font wraps exactly one of them, so callers branch with errors.Is.
 var (
 	// ErrInvalidFont reports bytes that are not a font the specification
@@ -26,10 +26,27 @@ var (
 	ErrGlyphID = errors.New("onefont: glyph id out of range")
 )
 
+// Errors that are not about the font's bytes. Each is wrapped with detail
+// where it is returned; match them with errors.Is.
+var (
+	// ErrLimit reports work that exceeds a fixed limit of the package: a
+	// text longer than Shape takes (1 GiB), or a request whose result would
+	// outgrow the size limits. Shorter input or fewer glyphs would succeed.
+	ErrLimit = errors.New("onefont: limit exceeded")
+
+	// ErrInvalidArgument reports an argument the call cannot use, such as a
+	// nil font where a font is needed.
+	ErrInvalidArgument = errors.New("onefont: invalid argument")
+
+	// ErrNotFound reports a name that matches nothing, such as a named
+	// instance the font does not list.
+	ErrNotFound = errors.New("onefont: not found")
+)
+
 // FontError describes a failure with the table it happened in. It unwraps to
 // one of the Err values above; use errors.As to read Table and Detail.
 type FontError struct {
-	Kind   error  // ErrInvalidFont, ErrUnsupportedFormat, ErrFaceIndex or ErrGlyphID
+	Err    error  // ErrInvalidFont, ErrUnsupportedFormat, ErrFaceIndex or ErrGlyphID
 	Table  string // table or structure being read, such as "glyf"; may be empty
 	Detail string // what was wrong
 }
@@ -37,18 +54,18 @@ type FontError struct {
 // Error implements error.
 func (e *FontError) Error() string {
 	if e.Table == "" {
-		return fmt.Sprintf("%v: %s", e.Kind, e.Detail)
+		return fmt.Sprintf("%v: %s", e.Err, e.Detail)
 	}
-	return fmt.Sprintf("%v: %s: %s", e.Kind, e.Table, e.Detail)
+	return fmt.Sprintf("%v: %s: %s", e.Err, e.Table, e.Detail)
 }
 
-// Unwrap returns the error class, so errors.Is(err, ErrInvalidFont) works.
-func (e *FontError) Unwrap() error { return e.Kind }
+// Unwrap returns Err, the error class, so errors.Is(err, ErrInvalidFont) works.
+func (e *FontError) Unwrap() error { return e.Err }
 
 func invalid(table, detail string) error {
-	return &FontError{Kind: ErrInvalidFont, Table: table, Detail: detail}
+	return &FontError{Err: ErrInvalidFont, Table: table, Detail: detail}
 }
 
 func unsupported(table, detail string) error {
-	return &FontError{Kind: ErrUnsupportedFormat, Table: table, Detail: detail}
+	return &FontError{Err: ErrUnsupportedFormat, Table: table, Detail: detail}
 }

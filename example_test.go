@@ -61,9 +61,9 @@ func ExampleFace_HMetrics() {
 	// Output: 600 10
 }
 
-func ExampleFace_Kern() {
+func ExampleFace_LegacyKern() {
 	face, _ := onefont.Parse(fonttest.TrueType())
-	fmt.Println(face.Kern(1, 2), face.Kern(2, 1))
+	fmt.Println(face.LegacyKern(1, 2), face.LegacyKern(2, 1))
 	// Output: -30 0
 }
 
@@ -159,7 +159,7 @@ func ExampleFace_Normalize() {
 	face, _ := onefont.Parse(fonttest.VariableTrueType(false))
 	// 650 is halfway from the default to the maximum; the font's avar map
 	// moves 0.5 to 0.75. Out-of-range values clamp.
-	for _, w := range []float64{400, 650, 1500} {
+	for _, w := range []float32{400, 650, 1500} {
 		c, _ := face.Normalize(onefont.Variation{Tag: onefont.MakeTag("wght"), Value: w})
 		fmt.Println(c)
 	}

@@ -11,7 +11,7 @@ import (
 	"recursiveai.org/go/onefont/internal/varstore"
 )
 
-func wght(v float64) Variation { return Variation{MakeTag("wght"), v} }
+func wght(v float32) Variation { return Variation{MakeTag("wght"), v} }
 
 func mustInstance(t testing.TB, f *Face, vars ...Variation) *Instance {
 	t.Helper()
@@ -30,14 +30,14 @@ func TestAxesAndNormalize(t *testing.T) {
 		t.Errorf("Axes = %+v", ax)
 	}
 	ni := f.NamedInstances()
-	if len(ni) != 1 || ni[0].Name != "Bold" || !reflect.DeepEqual(ni[0].Coords, []float64{700}) {
+	if len(ni) != 1 || ni[0].Name != "Bold" || !reflect.DeepEqual(ni[0].Coords, []float32{700}) {
 		t.Errorf("NamedInstances = %+v", ni)
 	}
 	// avar maps 0.5 to 0.75 and leaves the negative side on the identity.
 	for _, c := range []struct {
-		v    float64
+		v    float32
 		want int16
-	}{{400, 0}, {650, 12288}, {900, 16384}, {1500, 16384}, {100, -16384}, {50, -16384}, {250, -8192}, {math.NaN(), 0}, {math.Inf(1), 16384}} {
+	}{{400, 0}, {650, 12288}, {900, 16384}, {1500, 16384}, {100, -16384}, {50, -16384}, {250, -8192}, {float32(math.NaN()), 0}, {float32(math.Inf(1)), 16384}} {
 		got, err := f.Normalize(wght(c.v))
 		if err != nil || len(got) != 1 || got[0] != c.want {
 			t.Errorf("Normalize(wght=%v) = %v, %v; want %d", c.v, got, err, c.want)
@@ -60,14 +60,14 @@ func TestAxesAndNormalize(t *testing.T) {
 
 func TestGvarInstanceOutlines(t *testing.T) {
 	f := mustParse(t, fonttest.VariableTrueType(false))
-	sq := func(x0, x1, y1 float32) []Segment {
-		return []Segment{seg(SegMove, x0, 0), seg(SegLine, x1, 0), seg(SegLine, x1, y1), seg(SegLine, x0, y1), seg(SegClose)}
+	sq := func(x0, x1, y1 float32) []PathSegment {
+		return []PathSegment{seg(PathMove, x0, 0), seg(PathLine, x1, 0), seg(PathLine, x1, y1), seg(PathLine, x0, y1), seg(PathClose)}
 	}
 	cases := []struct {
 		name string
-		v    float64
+		v    float32
 		g    GlyphID
-		want []Segment
+		want []PathSegment
 	}{
 		// Points 0 and 2 move by (-10,0) and (60,100); point 1 and 3 are inferred
 		// from them: x follows the nearer touched point, y likewise.
@@ -77,8 +77,8 @@ func TestGvarInstanceOutlines(t *testing.T) {
 		{"100", 100, 1, sq(-20, 480, 700)},
 		{"default", 400, 1, sq(0, 500, 700)},
 		// The composite's first component moves by (5,7) and its child varies too.
-		{"composite 900", 900, 4, []Segment{seg(SegMove, 95, 207), seg(SegLine, 665, 207), seg(SegLine, 665, 1007),
-			seg(SegLine, 95, 1007), seg(SegClose), seg(SegMove, 0, 0), seg(SegQuad, 125, 250, 250, 0), seg(SegClose)}},
+		{"composite 900", 900, 4, []PathSegment{seg(PathMove, 95, 207), seg(PathLine, 665, 207), seg(PathLine, 665, 1007),
+			seg(PathLine, 95, 1007), seg(PathClose), seg(PathMove, 0, 0), seg(PathQuad, 125, 250, 250, 0), seg(PathClose)}},
 	}
 	for _, c := range cases {
 		in := mustInstance(t, f, wght(c.v))
@@ -106,8 +106,8 @@ func TestAdvancesAndMetrics(t *testing.T) {
 	hvar := mustParse(t, fonttest.VariableTrueType(true))
 	// Without HVAR the advance follows gvar's phantom points: glyph 1 widens by 50 at wght 900.
 	for _, c := range []struct {
-		v    float64
-		want int
+		v    float32
+		want int32
 	}{{400, 600}, {900, 650}, {650, 638}, {100, 600}} { // 650 is 600 + 37.5, rounded
 		if got := mustInstance(t, noHvar, wght(c.v)).Advance(1); got != c.want {
 			t.Errorf("gvar advance at %v = %d, want %d", c.v, got, c.want)
@@ -139,21 +139,21 @@ func TestCFF2Instances(t *testing.T) {
 	if f.OutlineFormat() != OutlineCFF2 || !f.IsVariable() {
 		t.Fatalf("format %v", f.OutlineFormat())
 	}
-	line := func(x0, y0, dx, dy float32) []Segment {
-		return []Segment{seg(SegMove, x0, y0), seg(SegLine, x0+dx, y0), seg(SegLine, x0+dx, y0+dy), seg(SegClose)}
+	line := func(x0, y0, dx, dy float32) []PathSegment {
+		return []PathSegment{seg(PathMove, x0, y0), seg(PathLine, x0+dx, y0), seg(PathLine, x0+dx, y0+dy), seg(PathClose)}
 	}
 	for _, c := range []struct {
-		v    float64
+		v    float32
 		g    GlyphID
-		want []Segment
+		want []PathSegment
 	}{
 		{400, 1, line(100, 200, 300, 400)},
 		{900, 1, line(150, 100, 400, 400)},
 		{650, 1, line(125, 150, 350, 400)}, // wght 650 is coordinate 0.5 without avar
 		{100, 1, line(100, 200, 300, 400)}, // region 0 has no weight below the default
 		// vsindex 1 blends over the region that peaks at wght 100.
-		{100, 2, []Segment{seg(SegMove, 150, 100), seg(SegLine, 160, 100), seg(SegLine, 160, 110), seg(SegClose)}},
-		{900, 2, []Segment{seg(SegMove, 100, 200), seg(SegLine, 110, 200), seg(SegLine, 110, 210), seg(SegClose)}},
+		{100, 2, []PathSegment{seg(PathMove, 150, 100), seg(PathLine, 160, 100), seg(PathLine, 160, 110), seg(PathClose)}},
+		{900, 2, []PathSegment{seg(PathMove, 100, 200), seg(PathLine, 110, 200), seg(PathLine, 110, 210), seg(PathClose)}},
 	} {
 		p, err := mustInstance(t, f, wght(c.v)).GlyphPath(c.g)
 		if err != nil || !reflect.DeepEqual(p.Segments, c.want) {

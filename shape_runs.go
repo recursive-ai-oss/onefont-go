@@ -7,8 +7,9 @@ import "iter"
 // (bidi levels) and one font, and shapes each on its own.
 type TextRun struct {
 	Start, End int
-	// Direction is the direction the run is shaped in. [DirectionAuto] takes
-	// it from the run's own first strong character.
+	// Direction is the direction the run is shaped in. It wins over
+	// [WithDirection]. With [DirectionAuto] the option applies, and without
+	// the option the run's own first strong character decides.
 	Direction Direction
 }
 
@@ -26,14 +27,18 @@ type TextRun struct {
 // text) takes the script of the run before it, so that it is shaped like
 // its neighbours; the first run takes the one [WithDefaultScript] names, or
 // none. [WithScript] instead fixes the script of every run and nothing is
-// carried. Language and features apply to every run.
+// carried. Language and features apply to every run. [WithDirection] sets
+// the direction of the runs whose Direction is [DirectionAuto].
+//
+// A nil font, or a text longer than 1 GiB, ends the iteration without
+// yielding anything; check the font first.
 //
 // Bounds that fall outside the text are clamped to it, and a run whose End is
 // before its Start is empty; a bound inside a character shapes the
 // invalid bytes as U+FFFD, as [Shape] does. The runs need not tile the text.
 // The Shaper is used while the iteration runs, so it must not be used
 // elsewhere at the same time.
-func (s *Shaper) ShapeRuns(text string, font ShapeFont, runs []TextRun, opts ...ShapeOption) iter.Seq2[TextRun, *Run] {
+func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...ShapeOption) iter.Seq2[TextRun, *Run] {
 	return func(yield func(TextRun, *Run) bool) {
 		if s.glyphFn == nil {
 			s.init()
@@ -43,12 +48,15 @@ func (s *Shaper) ShapeRuns(text string, font ShapeFont, runs []TextRun, opts ...
 			o(&s.params)
 		}
 		fixed := s.params.script != ""
-		carried := s.params.carried
+		carried, optDir := s.params.carried, s.params.dir
 		var run Run
 		for _, tr := range runs {
 			start := min(max(tr.Start, 0), len(text))
 			end := min(max(tr.End, start), len(text))
-			s.params.dir, s.params.carried = tr.Direction, carried
+			s.params.dir, s.params.carried = optDir, carried
+			if tr.Direction != DirectionAuto {
+				s.params.dir = tr.Direction
+			}
 			if err := s.shapeWithParams(&run, text[start:end], font); err != nil {
 				return
 			}

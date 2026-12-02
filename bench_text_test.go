@@ -19,8 +19,8 @@ func BenchmarkBidi(b *testing.B) {
 			b.SetBytes(int64(len(c.text)))
 			b.ReportAllocs()
 			for b.Loop() {
-				bd.ResolveString(c.text, BidiAuto)
-				order = bd.VisualOrder(order, 0, bd.Len())
+				bd.Resolve(c.text, DirectionAuto)
+				order = bd.VisualOrder(order, 0, len(c.text))
 			}
 		})
 	}

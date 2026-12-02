@@ -14,13 +14,31 @@ func (r Rect) Empty() bool { return r.MaxX <= r.MinX || r.MaxY <= r.MinY }
 // Affine is a two-dimensional affine map. It takes the point (x, y) to
 // (A*x + C*y + E, B*x + D*y + F), the column-vector form: A and D scale, B
 // and C shear or rotate, E and F translate. The zero Affine collapses every
-// point to the origin; [Identity] leaves points where they are.
+// point to the origin; [IdentityAffine] leaves points where they are.
 type Affine struct {
 	A, B, C, D, E, F float32
 }
 
-// Identity is the Affine that moves nothing.
-var Identity = Affine{A: 1, D: 1}
+// IdentityAffine returns the Affine that moves nothing.
+func IdentityAffine() Affine { return Affine{A: 1, D: 1} }
+
+// Scale returns the Affine that multiplies x by sx and y by sy. Outlines are
+// y up; the y-flip a y-down canvas needs, at scale s, is Scale(s, -s).
+func Scale(sx, sy float32) Affine { return Affine{A: sx, D: sy} }
+
+// Translate returns the Affine that moves every point by (x, y).
+func Translate(x, y float32) Affine { return Affine{A: 1, D: 1, E: x, F: y} }
+
+// Mul returns the composition of m and n: the Affine that applies n first and
+// then m, so m.Mul(n).Apply(x, y) equals m.Apply(n.Apply(x, y)). Scaling a
+// path by s and then moving it by (dx, dy) is Translate(dx, dy).Mul(Scale(s, s)).
+func (m Affine) Mul(n Affine) Affine {
+	return Affine{
+		A: m.A*n.A + m.C*n.B, B: m.B*n.A + m.D*n.B,
+		C: m.A*n.C + m.C*n.D, D: m.B*n.C + m.D*n.D,
+		E: m.A*n.E + m.C*n.F + m.E, F: m.B*n.E + m.D*n.F + m.F,
+	}
+}
 
 // Apply returns the image of the point (x, y).
 func (m Affine) Apply(x, y float32) (float32, float32) {
@@ -36,11 +54,11 @@ func (p *Path) Transform(m Affine) {
 		s := &p.Segments[i]
 		n := 0
 		switch s.Kind {
-		case SegMove, SegLine:
+		case PathMove, PathLine:
 			n = 1
-		case SegQuad:
+		case PathQuad:
 			n = 2
-		case SegCubic:
+		case PathCubic:
 			n = 3
 		}
 		for j := range n {
@@ -59,15 +77,15 @@ func (p *Path) Bounds() (tight, control Rect) {
 	var cur, start Point
 	for _, s := range p.Segments {
 		switch s.Kind {
-		case SegMove:
+		case PathMove:
 			cur, start = s.Pts[0], s.Pts[0]
 			tb.add(cur.X, cur.Y)
 			cb.add(cur.X, cur.Y)
-		case SegLine:
+		case PathLine:
 			cur = s.Pts[0]
 			tb.add(cur.X, cur.Y)
 			cb.add(cur.X, cur.Y)
-		case SegQuad:
+		case PathQuad:
 			c, e := s.Pts[0], s.Pts[1]
 			cb.add(c.X, c.Y)
 			cb.add(e.X, e.Y)
@@ -81,7 +99,7 @@ func (p *Path) Bounds() (tight, control Rect) {
 				tb.add(x, y)
 			}
 			cur = e
-		case SegCubic:
+		case PathCubic:
 			c1, c2, e := s.Pts[0], s.Pts[1], s.Pts[2]
 			cb.add(c1.X, c1.Y)
 			cb.add(c2.X, c2.Y)
@@ -98,7 +116,7 @@ func (p *Path) Bounds() (tight, control Rect) {
 				tb.add(x, y)
 			}
 			cur = e
-		case SegClose:
+		case PathClose:
 			cur = start
 		}
 	}

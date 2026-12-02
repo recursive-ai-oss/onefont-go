@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -9,7 +10,9 @@ import (
 type Tag uint32
 
 // MakeTag returns the tag spelled by s. A string shorter than four bytes is
-// padded with spaces, as OpenType does; extra bytes are ignored.
+// padded with spaces, as OpenType does; bytes after the fourth are silently
+// dropped, and bytes that are not printable ASCII make a tag no font has.
+// Use [ParseTag] to reject such input.
 func MakeTag(s string) Tag {
 	var t uint32
 	for i := range 4 {
@@ -20,6 +23,21 @@ func MakeTag(s string) Tag {
 		t = t<<8 | uint32(c)
 	}
 	return Tag(t)
+}
+
+// ParseTag returns the tag spelled by s: one to four printable ASCII
+// characters (U+0020 to U+007E), padded with spaces to four as OpenType does.
+// Any other string gives an error that wraps [ErrInvalidArgument].
+func ParseTag(s string) (Tag, error) {
+	if len(s) == 0 || len(s) > 4 {
+		return 0, fmt.Errorf("%w: tag %q is not 1 to 4 characters", ErrInvalidArgument, s)
+	}
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] > 0x7E {
+			return 0, fmt.Errorf("%w: tag %q has a character outside printable ASCII", ErrInvalidArgument, s)
+		}
+	}
+	return MakeTag(s), nil
 }
 
 // String returns the four-character spelling of the tag.
@@ -196,7 +214,7 @@ func faceOffset(data []byte, index int) (int, error) {
 			return 0, err
 		}
 		if index != 0 {
-			return 0, &FontError{Kind: ErrFaceIndex, Table: "sfnt", Detail: "a single font has only face 0"}
+			return 0, &FontError{Err: ErrFaceIndex, Table: "sfnt", Detail: "a single font has only face 0"}
 		}
 		return 0, nil
 	}
@@ -206,7 +224,7 @@ func faceOffset(data []byte, index int) (int, error) {
 		return 0, invalid("ttc", "face offsets outside the file")
 	}
 	if index < 0 || index >= n {
-		return 0, &FontError{Kind: ErrFaceIndex, Table: "ttc", Detail: "collection has fewer faces"}
+		return 0, &FontError{Err: ErrFaceIndex, Table: "ttc", Detail: "collection has fewer faces"}
 	}
 	off := u32(data, 12+4*index)
 	if !have(data, off, 12) {
@@ -324,7 +342,7 @@ func (f *Face) readCore() error {
 }
 
 // UnitsPerEm returns head.unitsPerEm, between 16 and 16384.
-func (f *Face) UnitsPerEm() int { return f.upem }
+func (f *Face) UnitsPerEm() int32 { return int32(f.upem) }
 
 // NumGlyphs returns maxp.numGlyphs.
 func (f *Face) NumGlyphs() int { return f.numGlyphs }

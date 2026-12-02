@@ -189,3 +189,20 @@ func BaseNames() []NameRec {
 		{PlatformMac, 0, 0, 4, []byte("Caf\x8e")},
 	}
 }
+
+// Cover returns a TrueType font whose cmap maps each character of chars (in
+// the Basic Multilingual Plane) to its own square glyph, numbered from 1 in
+// the order given. Every glyph is 500 units wide. Tests and examples use it
+// to make fonts that cover chosen scripts for fallback.
+func Cover(chars string) []byte {
+	glyphs := [][]byte{nil}
+	m := map[int]int{}
+	for _, r := range chars {
+		if _, dup := m[int(r)]; dup {
+			continue
+		}
+		glyphs = append(glyphs, simpleGlyph([]int{3}, []GlyphPoint{{0, 0, true}, {400, 0, true}, {400, 700, true}, {0, 700, true}}))
+		m[int(r)] = len(glyphs) - 1
+	}
+	return truetypeWith(glyphs, []CmapSub{{3, 1, cmap4(m)}})
+}

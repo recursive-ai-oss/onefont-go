@@ -133,11 +133,11 @@ func TestKitShape(t *testing.T) {
 				}
 				faces[key] = face
 			}
-			var font ShapeFont = face
+			var font Font = face
 			if len(c.Operation.Args.Variations) > 0 {
 				var vs []Variation
 				for tag, v := range c.Operation.Args.Variations {
-					vs = append(vs, Variation{Tag: MakeTag(tag), Value: v})
+					vs = append(vs, Variation{Tag: MakeTag(tag), Value: float32(v)})
 				}
 				inst, err := face.Instance(vs...)
 				if err != nil {

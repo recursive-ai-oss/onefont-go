@@ -7,11 +7,11 @@ import (
 	"recursiveai.org/go/onefont/internal/ucd"
 )
 
-// Kerning returns the adjustment font gives the glyph pair (left, right) when
-// the two are set next to each other, left to right, in the Latin script with
-// the default features: the left glyph's advance with kerning on minus its
-// advance with kerning off, in font units at the font's design (the instance's
-// when font is an [*Instance]). Negative values tighten the pair.
+// Kerning returns the adjustment the face gives the glyph pair (left, right)
+// when the two are set next to each other, left to right, in the Latin script
+// with the default features: the left glyph's advance with kerning on minus
+// its advance with kerning off, in font units. Negative values tighten the
+// pair.
 //
 // The source is the font's GPOS "kern" feature or, for a font whose GPOS has
 // none for Latin, its legacy kern table. The shaper splits a legacy value
@@ -21,10 +21,16 @@ import (
 // Substitution is not applied: the glyphs are taken as they are, so ask
 // about the glyphs the characters map to, not about a ligature's parts.
 //
-// Kerning is a convenience over a pooled [Shaper]; a caller measuring many
-// pairs of one font can call [Shaper.Kerning] on a Shaper of its own, which
-// keeps the lookup plan between calls.
-func Kerning(font ShapeFont, left, right GlyphID) int {
+// Kerning uses a pooled [Shaper]; a caller measuring many pairs of one font
+// can call [Shaper.Kerning] on a Shaper of its own, which keeps the lookup
+// plan between calls.
+func (f *Face) Kerning(left, right GlyphID) int32 { return kerningPooled(f, left, right) }
+
+// Kerning returns the pair adjustment at the instance: as [Face.Kerning], in
+// font units at the instance's design.
+func (in *Instance) Kerning(left, right GlyphID) int32 { return kerningPooled(in, left, right) }
+
+func kerningPooled(font Font, left, right GlyphID) int32 {
 	s, _ := kerningShapers.Get().(*Shaper)
 	if s == nil {
 		s = NewShaper()
@@ -34,19 +40,12 @@ func Kerning(font ShapeFont, left, right GlyphID) int {
 	return k
 }
 
-// Kerning returns the pair adjustment of the face; see the package function
-// [Kerning].
-func (f *Face) Kerning(left, right GlyphID) int { return Kerning(f, left, right) }
-
-// Kerning returns the pair adjustment at the instance; see the package
-// function [Kerning].
-func (in *Instance) Kerning(left, right GlyphID) int { return Kerning(in, left, right) }
-
 var kerningShapers sync.Pool
 
-// Kerning returns the pair adjustment of a glyph pair, as the package
-// function [Kerning] defines it, reusing the Shaper's lookup plans.
-func (s *Shaper) Kerning(font ShapeFont, left, right GlyphID) int {
+// Kerning returns the pair adjustment of a glyph pair as [Face.Kerning]
+// defines it, for any [Font], reusing the Shaper's lookup plans. A nil font
+// gives 0.
+func (s *Shaper) Kerning(font Font, left, right GlyphID) int32 {
 	if s.glyphFn == nil {
 		s.init()
 	}
@@ -59,7 +58,7 @@ func (s *Shaper) Kerning(font ShapeFont, left, right GlyphID) int {
 	}
 	on := s.pairAdvance(face, inst, left, right, true)
 	off := s.pairAdvance(face, inst, left, right, false)
-	return int(on - off)
+	return on - off
 }
 
 // pairAdvance positions the two glyphs with the Latin plan, with or without

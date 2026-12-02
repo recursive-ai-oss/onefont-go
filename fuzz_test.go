@@ -26,7 +26,7 @@ func exercise(t testing.TB, f *Face) {
 		}
 		f.GlyphIndexVariation(r, 0xFE00)
 		f.Advance(g)
-		f.Kern(g, g)
+		f.LegacyKern(g, g)
 	}
 	n := min(f.NumGlyphs(), 64)
 	for g := range n {
@@ -49,7 +49,7 @@ func exercise(t testing.TB, f *Face) {
 func exerciseVariations(t testing.TB, f *Face) {
 	f.Axes()
 	f.NamedInstances()
-	for _, pos := range []float64{-1e9, 0, 0.5, 1, 1e9} {
+	for _, pos := range []float32{-1e9, 0, 0.5, 1, 1e9} {
 		var vars []Variation
 		for _, a := range f.Axes() {
 			v := a.Default + pos*(a.Max-a.Min)
