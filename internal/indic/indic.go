@@ -255,7 +255,7 @@ func (s *Shaper) normalize(c *shaping.Context, t *shaping.Text) {
 	out, oi := s.runes[:0], idx[:0]
 	for i := 0; i < len(s.runes); i++ {
 		r := s.runes[i]
-		if i+1 < len(s.runes) && isNukta(s.runes[i+1]) {
+		if i+1 < len(s.runes) {
 			if ab, ok := composeNukta(r, s.runes[i+1]); ok && c.Covers(ab) {
 				out, oi = append(out, ab), append(oi, idx[i])
 				i++
@@ -268,14 +268,12 @@ func (s *Shaper) normalize(c *shaping.Context, t *shaping.Text) {
 	t.Src, s.src = oi, t.Src
 }
 
-func isNukta(r rune) bool {
-	c, _ := shapeprep.IndicCategory(r)
-	return c == shapeprep.IndicNukta
-}
-
-// composeNukta composes a letter and a following nukta into the single
-// character Unicode has for them, if any. The pair for Bengali YA is an
-// exclusion in Unicode but a letter the fonts have, so it is allowed too.
+// composeNukta composes a letter and the character after it into the one
+// character Unicode has for the pair, when that is a letter (a consonant with
+// its nukta, or an independent vowel written with two parts, such as Tamil
+// AU). Dependent vowels stay split: the reordering and the features expect
+// the parts. The pair for Bengali YA is an exclusion in Unicode but a letter
+// the fonts have, so it is allowed too.
 func composeNukta(a, b rune) (rune, bool) {
 	if ucd.GeneralCategoryOf(a) == ucd.GC_Mn || ucd.GeneralCategoryOf(a) == ucd.GC_Mc {
 		return 0, false
@@ -283,5 +281,12 @@ func composeNukta(a, b rune) (rune, bool) {
 	if a == 0x09AF && b == 0x09BC {
 		return 0x09DF, true
 	}
-	return shapeprep.ComposePair(a, b)
+	r, ok := shapeprep.ComposePair(a, b)
+	if !ok {
+		return 0, false
+	}
+	if c, _ := shapeprep.IndicCategory(r); c == shapeprep.IndicMatra {
+		return 0, false
+	}
+	return r, true
 }
