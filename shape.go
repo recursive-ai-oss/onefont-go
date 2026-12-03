@@ -148,7 +148,9 @@ func WithDirection(d Direction) ShapeOption { return func(p *shapeParams) { p.di
 // WithScript sets the script by its ISO 15924 code ("Latn", "Arab", "Hebr";
 // case does not matter). The default, and the result of an unknown code, is
 // the script of the first character that has one (not Common or Inherited),
-// or the one [WithDefaultScript] names when no character has one. A given
+// or the one [WithDefaultScript] names when no character has one; failing
+// that, a run whose Common characters are used by Arabic (the tatweel U+0640,
+// the Arabic comma) is shaped as Arabic, so a span of tatweels joins. A given
 // code forces the script: the text need not agree with it, so Arabic letters
 // shaped as "Latn" get no joining forms. A run is shaped as one script; split
 // mixed text first, or use [Shaper.ShapeRuns].

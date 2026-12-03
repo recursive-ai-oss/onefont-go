@@ -4,6 +4,30 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Tatweel:** a run made only of Common characters that Arabic text uses
+  (the tatweel U+0640, the Arabic comma) is shaped as Arabic when no script is
+  given and none is carried, so a span of tatweels gets its initial, medial and
+  final forms. `hb-shape` leaves such a run without a script; browsers give it
+  the script of the text around it.
+- **Faces without a GPOS table place combining marks.** Each mark is placed
+  from the glyph boxes by its combining class (above, below, attached, left,
+  centre and right, double marks, Hebrew points, Arabic and Syriac vowel
+  signs), and marks stacked on one base rise over each other, matching
+  `hb-shape`. A mark with no class keeps its place but gives up its advance.
+  Faces with a GPOS table, and the Indic, Universal Shaping Engine, Khmer,
+  Myanmar, Thai, Lao, Tibetan, Hangul, N'Ko and Mongolian shapers, are
+  unchanged.
+- In a face without GDEF glyph classes only nonspacing marks lose their
+  advance; spacing and enclosing marks (Mc, Me) keep it, as `hb-shape` does.
+- The deprecated combining marks U+0340, U+0341, U+0343 and U+0344 are shaped
+  as the plain marks they are equivalent to, even when the face maps them, and
+  a base with marks after it is decomposed and recomposed even when the face
+  maps the base itself (a Greek question mark before a mark, say).
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

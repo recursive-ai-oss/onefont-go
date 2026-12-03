@@ -83,6 +83,7 @@ func TestKitShape(t *testing.T) {
 	// Groups whose shaper is written must match; the others are only reported.
 	gate := map[string]bool{"latin": true, "cjk": true, "hebrew": true, "arabic": true, "mixed": true, "variable": true, "variable-cff2": true,
 		"balinese": true, "javanese": true, "batak": true, "kharoshthi": true, "chakma": true, "cham": true, "grantha": true, "sundanese": true, "khmer": true, "myanmar": true, "thai": true, "lao": true, "tibetan": true,
+		"arabic-tatweel": true, "marks-nogpos-latin": true, "marks-nogpos-latin-rtl": true, "marks-nogpos-nogdef": true, "marks-nogpos-hebrew": true, "marks-nogpos-arabic": true,
 		"synthetic-cff2": true, "synthetic-cff2-fdselect4": true, "synthetic-glyf": true, "synthetic-glyf-nohvar": true}
 	groups, _ := filepath.Glob(filepath.Join(root, "suites", "shape", "*"))
 	want := map[string]bool{}

@@ -107,6 +107,11 @@ const (
 	PropZWNJ             uint32 = 0x200
 	PropZWJ              uint32 = 0x400
 
+	// PropSpacingMark marks a spacing or enclosing mark (Unicode Mc, Me) in a
+	// face without GDEF glyph classes. Lookups treat it as a mark, but it keeps
+	// its advance.
+	PropSpacingMark uint32 = 0x800
+
 	propAttachShift = 16 // mark attachment class, 8 bits
 	propAttachMask  = uint32(0xFF) << propAttachShift
 )

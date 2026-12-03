@@ -217,7 +217,7 @@ func (n *Normalizer) Normalize(dst []rune, srcIdx []int32, src []rune) ([]rune, 
 		base := len(srcIdx)
 		for k := i; k < j; k++ {
 			before := len(dst)
-			dst = n.decompose(dst, src[k])
+			dst = n.decompose(dst, src[k], j-i == 1)
 			if want {
 				for m := before; m < len(dst); m++ {
 					srcIdx = append(srcIdx, int32(k))
@@ -245,7 +245,7 @@ func isHangulTrailing(r rune) bool {
 }
 
 // decompose appends r, decomposed as far as the font allows.
-func (n *Normalizer) decompose(dst []rune, r rune) []rune {
+func (n *Normalizer) decompose(dst []rune, r rune, alone bool) []rune {
 	if n.Mode == NormCompose && ucd.CombiningClass(r) == 0 && r < 0xC0 {
 		return append(dst, r) // ASCII and Latin-1 punctuation have no decomposition
 	}
@@ -260,7 +260,10 @@ func (n *Normalizer) decompose(dst []rune, r rune) []rune {
 		// A font that has a glyph for the character itself keeps it whole: the
 		// composed form may be excluded from recomposition (Hebrew presentation
 		// forms, singletons), and shaping prefers the shortest form the font has.
-		if !ok || k+2 > len(stack) || (n.Mode == NormCompose && (n.Covers != nil && n.Covers(c) || b != 0 && !n.covers(b))) {
+		// The deprecated combining marks (U+0340, U+0341, U+0343, U+0344)
+		// are canonically the plain marks, whose glyphs the font positions.
+		keep := alone && n.Covers != nil && n.Covers(c) && ucd.CombiningClass(c) == 0
+		if !ok || k+2 > len(stack) || (n.Mode == NormCompose && (keep || b != 0 && !n.covers(b))) {
 			dst = append(dst, c)
 			continue
 		}

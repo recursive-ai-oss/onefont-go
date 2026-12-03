@@ -56,6 +56,7 @@ type Shaper struct {
 	nplans  int
 	tick    uint64
 
+	markPath  Path // scratch of placeMarks
 	face      *Face
 	inst      *Instance
 	glyphFn   func(rune) uint32
@@ -188,6 +189,9 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	e.plan.ApplyGPOS(b)
 	sh.Finish(c, b)
 	s.cleanUp(beh)
+	if c.GPOS == nil && fallbackMarkShapers(shaperKindOf(script), script) && beh&shaping.KeepMarkAdvances == 0 {
+		s.placeMarks(shapeDir == otlayout.RTL)
+	}
 
 	if shapeDir == otlayout.RTL {
 		b.Reverse()
@@ -263,6 +267,20 @@ func (s *Shaper) pickScript() ucd.Script {
 	}
 	if sc, ok := scriptFromCode(s.params.carried); ok && scriptShapable(sc) {
 		return sc
+	}
+	// Nothing names a script. A character that is Common but is used by
+	// Arabic (the tatweel U+0640, the Arabic comma) still belongs with
+	// Arabic text, and a run made of it alone, such as a span of tatweels
+	// between words, must join: Script_Extensions says so.
+	for _, r := range s.runes {
+		if ucd.ScriptOf(r) != ucd.Script_Zyyy {
+			continue
+		}
+		for _, sc := range ucd.ScriptExtensionsOf(r) {
+			if sc == ucd.Script_Arab {
+				return sc
+			}
+		}
 	}
 	return ucd.Script_Zyyy
 }
@@ -452,6 +470,13 @@ func (s *Shaper) mapGlyphs(rtl bool, guessClasses bool) {
 		}
 		if shaping.IsMark(r) {
 			p |= otlayout.PropMark
+			if guessClasses {
+				// Only a nonspacing mark loses its advance when the face
+				// does not say which glyphs are marks.
+				if gc := ucd.GeneralCategoryOf(r); gc == ucd.GC_Mc || gc == ucd.GC_Me {
+					p |= otlayout.PropSpacingMark
+				}
+			}
 		} else if guessClasses {
 			// Without glyph classes in GDEF every other character's glyph is
 			// taken for a base, so lookup flags that skip bases see them.

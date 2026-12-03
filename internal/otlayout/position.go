@@ -95,7 +95,7 @@ func (b *Buffer) resolveOne(c int) {
 // whose marks carry width in hmtx.
 func (b *Buffer) ZeroMarkAdvances() {
 	for i := range b.Props {
-		if b.Props[i]&PropMark != 0 && i < len(b.Ax) {
+		if b.Props[i]&PropMark != 0 && b.Props[i]&PropSpacingMark == 0 && i < len(b.Ax) {
 			b.Ax[i], b.Ay[i] = 0, 0
 		}
 	}
