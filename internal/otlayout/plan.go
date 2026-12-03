@@ -42,6 +42,7 @@ type featureReq struct {
 	flags    FeatureFlags
 	value    uint32
 	maxValue uint32
+	ranged   bool // a range of the text sets it, so its lookups run even when the run-wide value is 0
 	stage    [2]int
 	mask     uint32
 	shift    uint8
@@ -182,10 +183,12 @@ func (pb *PlanBuilder) BuildRanged(user, ranged []Feature) *Plan {
 	for _, f := range ranged {
 		if i := pb.find(f.Tag); i >= 0 {
 			pb.feats[i].maxValue = max(pb.feats[i].maxValue, f.Value)
+			pb.feats[i].ranged = true
 			continue
 		}
 		pb.AddFeature(f.Tag, FeaturePerGlyph, 0)
 		pb.feats[len(pb.feats)-1].maxValue = max(f.Value, 1)
+		pb.feats[len(pb.feats)-1].ranged = true
 	}
 	for _, f := range user {
 		if i := pb.find(f.Tag); i >= 0 {
@@ -272,7 +275,7 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 	}
 	for i := range pb.feats {
 		f := &pb.feats[i]
-		if f.skipped || (f.flags&FeaturePerGlyph == 0 && f.value == 0) {
+		if f.skipped || (f.flags&FeaturePerGlyph == 0 && f.value == 0 && !f.ranged) {
 			continue
 		}
 		fi, ok := t.findFeature(ls, f.tag)

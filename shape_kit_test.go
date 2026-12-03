@@ -21,11 +21,13 @@ type kitShapeCase struct {
 			Face int    `json:"face"`
 		} `json:"fonts"`
 		Args struct {
-			Direction  string             `json:"direction"`
-			Script     string             `json:"script"`
-			Language   *string            `json:"language"`
-			Features   []string           `json:"features"`
-			Variations map[string]float64 `json:"variations"`
+			Direction string   `json:"direction"`
+			Script    string   `json:"script"`
+			Language  *string  `json:"language"`
+			Features  []string `json:"features"`
+			// ClusterLevel is "grapheme" in the cases that ask for WithGraphemeClusters.
+			ClusterLevel string             `json:"cluster_level"`
+			Variations   map[string]float64 `json:"variations"`
 		} `json:"args"`
 	} `json:"operation"`
 	Expect struct {
@@ -154,12 +156,25 @@ func TestKitShape(t *testing.T) {
 			if c.Operation.Args.Language != nil {
 				opts = append(opts, WithLanguage(*c.Operation.Args.Language))
 			}
+			if c.Operation.Args.ClusterLevel == "grapheme" {
+				opts = append(opts, WithGraphemeClusters())
+			}
+			ranged := false
 			for _, fs := range c.Operation.Args.Features {
+				if strings.Contains(fs, "[") {
+					// Feature ranges count code points in the kit; the
+					// adapter test covers them, this one does not.
+					ranged = true
+					break
+				}
 				f, err := ParseFeature(fs)
 				if err != nil {
 					t.Fatal(err)
 				}
 				opts = append(opts, WithFeatures(f))
+			}
+			if ranged {
+				continue
 			}
 			text := string(rs)
 			byteToCP := map[int]int{}

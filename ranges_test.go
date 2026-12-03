@@ -84,3 +84,19 @@ func TestFeatureRangesRuns(t *testing.T) {
 		t.Errorf("runs %v, want %v", got, want)
 	}
 }
+
+// A feature switched off for the whole run can be switched on again for a
+// range of it: the lookups must still be in the plan.
+func TestFeatureRangesOnAfterRunWideOff(t *testing.T) {
+	f := ligatureFont(t)
+	off, err := ParseFeature("-liga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := FeatureRange{Feature{MakeTag("liga"), 1}, 2, 4}
+	r := shapeString(t, f, "ABABAB", WithFeatures(off), WithFeatureRanges(on))
+	want := []GlyphID{1, 2, 6, 1, 2}
+	if !reflect.DeepEqual(r.Glyphs, want) {
+		t.Errorf("glyphs %v, want %v", r.Glyphs, want)
+	}
+}
