@@ -80,7 +80,8 @@ func (c *FallbackChain) shapePiece(s *Shaper, run *Run, text string, fr FontRun,
 	if font == nil {
 		return fmt.Errorf("%w: font %d of the fallback chain is nil", ErrInvalidArgument, fr.Font)
 	}
-	if err := s.Shape(run, text[fr.Start:fr.End], font, opts...); err != nil {
+	base := fr.Start
+	if err := s.Shape(run, text[fr.Start:fr.End], font, append(opts[:len(opts):len(opts)], func(p *shapeParams) { p.rangeBase = base })...); err != nil {
 		return err
 	}
 	offsetRun(run, fr.Start)
@@ -174,6 +175,7 @@ func (s *Shaper) ShapeText(text string, chain *FallbackChain, opts ...ShapeOptio
 						return
 					}
 					s.params.dir, s.params.carried = DirectionLTR, carried
+					s.params.rangeBase = fr.Start
 					if br.RTL() {
 						s.params.dir = DirectionRTL
 					}

@@ -20,6 +20,7 @@ type planEntry struct {
 	language string
 	dir      otlayout.Direction
 	features []otlayout.Feature
+	ranged   []otlayout.Feature // tags and largest values of the ranged features
 	plan     *otlayout.Plan
 	ctx      shaping.Context // everything but the face callbacks
 	kernless bool            // GPOS has no kern feature for this script
@@ -43,6 +44,8 @@ type Shaper struct {
 	cluster []uint32 // cluster value (byte offset) per input rune
 	offsets []int    // byte offset per input rune, kept only for WithOrigins
 	feats   []otlayout.Feature
+	rfeats  []otlayout.Feature // ranged features, one entry per tag
+	cuts    []int              // grapheme boundaries, for WithGraphemeClusters
 
 	bidi  Bidi          // scratch of ShapeText
 	chain FallbackChain // scratch of ShapeText: the splitting state
@@ -164,6 +167,7 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	s.mapGlyphs(shapeDir == otlayout.RTL, !c.GDEF.HasGlyphClasses())
 	b.InitGlyphProps(c.GDEF)
 	b.SetMask(e.plan.GlobalMask())
+	s.applyRanges(e.plan)
 	sh.Setup(c, e.plan, b)
 
 	// Steps 3 to 5: substitution, advances, positioning.
@@ -215,6 +219,17 @@ func (s *Shaper) decode(text string) {
 			s.offsets = append(s.offsets, off)
 		}
 		prev = r
+	}
+	if s.params.graphemes {
+		// One cluster per extended grapheme cluster, conjuncts included
+		// (UAX #29 GB9c): every character takes its cluster's first offset.
+		s.cuts = s.chain.seg.Graphemes(s.cuts[:0], s.runes)
+		for k := 1; k < len(s.cuts); k++ {
+			first := s.cluster[s.cuts[k-1]]
+			for i := s.cuts[k-1] + 1; i < s.cuts[k]; i++ {
+				s.cluster[i] = first
+			}
+		}
 	}
 }
 
@@ -304,6 +319,17 @@ func (s *Shaper) plan(script ucd.Script, dir otlayout.Direction) *planEntry {
 	for _, f := range s.params.features {
 		s.feats = append(s.feats, otlayout.Feature{Tag: otlayout.Tag(f.Tag), Value: f.Value})
 	}
+	s.rfeats = s.rfeats[:0]
+ranges:
+	for _, r := range s.params.ranged {
+		for i := range s.rfeats {
+			if s.rfeats[i].Tag == otlayout.Tag(r.Tag) {
+				s.rfeats[i].Value = max(s.rfeats[i].Value, r.Value)
+				continue ranges
+			}
+		}
+		s.rfeats = append(s.rfeats, otlayout.Feature{Tag: otlayout.Tag(r.Tag), Value: r.Value})
+	}
 	var coords []int16
 	if s.inst != nil {
 		coords = s.inst.coords
@@ -311,7 +337,7 @@ func (s *Shaper) plan(script ucd.Script, dir otlayout.Direction) *planEntry {
 	for i := 0; i < s.nplans; i++ {
 		e := &s.plans[i]
 		if e.face == s.face && e.script == script && e.dir == dir && e.language == s.params.language &&
-			sameCoords(e.coords, coords) && sameFeatures(e.features, s.feats) {
+			sameCoords(e.coords, coords) && sameFeatures(e.features, s.feats) && sameFeatures(e.ranged, s.rfeats) {
 			e.used = s.tick
 			return e
 		}
@@ -364,6 +390,7 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 	*e = planEntry{
 		face: s.face, coords: append([]int16(nil), coords...), script: script, dir: dir,
 		language: s.params.language, features: append([]otlayout.Feature(nil), s.feats...),
+		ranged: append([]otlayout.Feature(nil), s.rfeats...),
 	}
 	e.ctx = shaping.Context{
 		Script: script, Language: s.params.language, Dir: dir,
@@ -382,7 +409,7 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 	if sh.Behavior()&shaping.KeepMarkAdvances == 0 {
 		pb.SetZeroMarkAdvances(otlayout.ZeroMarksLate)
 	}
-	e.plan = pb.Build(e.features)
+	e.plan = pb.BuildRanged(e.features, e.ranged)
 	e.kernless = !otlayout.HasFeature(gpos, otlayout.TagOf("kern"), e.ctx.ScriptTags, e.ctx.LangTags)
 	for _, f := range e.features {
 		if f.Tag == otlayout.TagOf("kern") {
@@ -547,5 +574,28 @@ func (s *Shaper) reverseClusters() {
 		}
 		rev(i, j)
 		i = j
+	}
+}
+
+// applyRanges turns on the ranged features for the glyphs whose cluster lies
+// in their range. A glyph's cluster is its first character's byte offset, so
+// a ligature or a syllable that starts inside a range is in it whole.
+func (s *Shaper) applyRanges(p *otlayout.Plan) {
+	if len(s.params.ranged) == 0 {
+		return
+	}
+	b := &s.buf
+	for _, r := range s.params.ranged {
+		mask, shift, ok := p.FeatureMask(otlayout.Tag(r.Tag))
+		if !ok {
+			continue
+		}
+		start, end := r.Start-s.params.rangeBase, r.End-s.params.rangeBase
+		v := min(r.Value, mask>>shift) << shift
+		for i := range b.Cluster {
+			if c := int(b.Cluster[i]); c >= start && c < end {
+				b.Mask[i] = b.Mask[i]&^mask | v
+			}
+		}
 	}
 }

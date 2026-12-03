@@ -171,6 +171,22 @@ func (pb *PlanBuilder) AddPause(table TableKind, fn func(*Buffer)) {
 // shaper's, replacing the value of a tag already added or adding it globally
 // in the last stage.
 func (pb *PlanBuilder) Build(user []Feature) *Plan {
+	return pb.BuildRanged(user, nil)
+}
+
+// BuildRanged is Build with features that apply to ranges of the text. A
+// ranged tag gets mask bits wide enough for its largest value; it stays off
+// unless the plan already enables it globally, and the caller sets its bits
+// on the glyphs of each range through Plan.FeatureMask.
+func (pb *PlanBuilder) BuildRanged(user, ranged []Feature) *Plan {
+	for _, f := range ranged {
+		if i := pb.find(f.Tag); i >= 0 {
+			pb.feats[i].maxValue = max(pb.feats[i].maxValue, f.Value)
+			continue
+		}
+		pb.AddFeature(f.Tag, FeaturePerGlyph, 0)
+		pb.feats[len(pb.feats)-1].maxValue = max(f.Value, 1)
+	}
 	for _, f := range user {
 		if i := pb.find(f.Tag); i >= 0 {
 			r := &pb.feats[i]

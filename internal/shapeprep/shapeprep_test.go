@@ -364,3 +364,24 @@ func checkTiling(s []Syllable, n int) string {
 	}
 	return ""
 }
+
+// Tatweel is Join_Causing, but a printing character: like a Dual_Joining
+// letter it takes the initial, medial and final forms of its neighbours.
+func TestJoiningFormsTatweel(t *testing.T) {
+	cases := []struct {
+		text string
+		want []JoinForm
+	}{
+		{"\u0640\u0628", []JoinForm{FormInit, FormFina}},
+		{"\u0628\u0640\u0628", []JoinForm{FormInit, FormMedi, FormFina}},
+		{"\u0628\u0640", []JoinForm{FormInit, FormFina}},
+		{"\u0640", []JoinForm{FormIsol}},
+		{"\u0628\u200d", []JoinForm{FormInit, FormNone}},
+	}
+	for _, c := range cases {
+		got := JoiningForms(nil, []rune(c.text))
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%q: %v, want %v", c.text, got, c.want)
+		}
+	}
+}

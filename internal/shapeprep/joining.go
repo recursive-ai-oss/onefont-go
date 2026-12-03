@@ -93,6 +93,12 @@ func JoiningForms(dst []JoinForm, text []rune) []JoinForm {
 		}
 		prev := prevJoinsForward
 		g := ucd.JoiningGroupOf(r)
+		if t == ucd.JT_C && r != 0x200D {
+			// Tatweel and the other printing join causers connect both ways
+			// like a Dual_Joining letter and take its forms; only the
+			// joiner itself, which has no glyph, takes none.
+			t = ucd.JT_D
+		}
 		switch t {
 		case ucd.JT_D:
 			switch {
@@ -127,7 +133,7 @@ func JoiningForms(dst []JoinForm, text []rune) []JoinForm {
 				forms[i] = FormIsol
 			}
 		}
-		prevJoinsForward = joinsForward(t)
+		prevJoinsForward = joinsForward(ucd.JoiningTypeOf(r))
 		prevGroup, havePrev = g, true
 	}
 	return dst

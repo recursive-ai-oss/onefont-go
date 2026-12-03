@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"fmt"
 	"iter"
 	"math"
 	"strconv"
@@ -124,12 +125,17 @@ func ParseFeature(s string) (Feature, error) {
 
 // shapeParams holds the options of one call.
 type shapeParams struct {
-	dir      Direction
-	script   string
-	carried  string
-	origins  bool
-	language string
-	features []Feature
+	dir       Direction
+	script    string
+	carried   string
+	origins   bool
+	language  string
+	features  []Feature
+	ranged    []FeatureRange
+	graphemes bool
+	// rangeBase is the offset of the shaped piece in the caller's text; ranges
+	// are counted from the caller's text.
+	rangeBase int
 }
 
 // ShapeOption configures a shaping call.
@@ -161,6 +167,18 @@ func WithDefaultScript(code string) ShapeOption { return func(p *shapeParams) { 
 // character it was made from. It costs one more slice per run, so it is off by
 // default.
 func WithOrigins() ShapeOption { return func(p *shapeParams) { p.origins = true } }
+
+// WithGraphemeClusters makes every cluster of the result one extended
+// grapheme cluster (UAX #29, with the conjunct rule GB9c), the unit a text
+// cursor moves over, instead of HarfBuzz's default clusters. The two differ
+// in scripts whose letters stack with a virama: HarfBuzz starts a new
+// cluster at the half form before the virama's consonant, so Devanagari
+// "स्ते" is two clusters; with this option it is one. A glyph's
+// cluster is the byte offset of the first character of the grapheme
+// cluster of the first character it stands for, so glyph shapes, advances
+// and offsets are unchanged and only the cluster values merge. The default
+// is off.
+func WithGraphemeClusters() ShapeOption { return func(p *shapeParams) { p.graphemes = true } }
 
 // WithLanguage sets the language as a BCP 47 tag ("tr", "zh-Hant", "sr-Cyrl").
 // It selects the font's language system for the lookups and so language
@@ -309,4 +327,69 @@ func Shape(text string, font Font, opts ...ShapeOption) (*Run, error) {
 // blockedScript says whether code names no script a run is shaped as.
 func scriptShapable(s ucd.Script) bool {
 	return s != ucd.Script_Zzzz && s != ucd.Script_Zyyy && s != ucd.Script_Zinh
+}
+
+// FeatureRange is a feature setting that applies only to the part of a text
+// from byte offset Start up to End (exclusive), as CSS font-feature-settings
+// do over part of a run. A glyph is in the range when its cluster, the byte
+// offset of the first character it stands for, is: a ligature or syllable
+// whose first character is in the range is in it whole, and one that starts
+// before Start is not.
+type FeatureRange struct {
+	Feature
+	Start, End int
+}
+
+// WithFeatureRanges sets features over ranges of the text, on top of the
+// script's defaults and of [WithFeatures]: inside its range a setting
+// replaces the value the whole-run features give, outside it has no effect.
+// A range with End <= Start, or one lying outside the text, matches no
+// glyph. Offsets count bytes from the start of the text given to the call;
+// with [Shaper.ShapeRuns], [FallbackChain.ShapeRuns] and [Shaper.ShapeText]
+// they count from the start of the whole text, not of each run or piece. For
+// features the font lacks the setting is ignored. Of several settings of one
+// tag that overlap, the last one wins.
+func WithFeatureRanges(ranges ...FeatureRange) ShapeOption {
+	return func(p *shapeParams) { p.ranged = append(p.ranged, ranges...) }
+}
+
+// ParseFeatureRange reads a feature setting with an optional range in the
+// form hb-shape uses: "liga[3:5]", "-kern[2:]", "smcp[:4]" or "salt[3]" (the
+// one character at offset 3), where the numbers are byte offsets and a
+// missing start or end is the start or end of the text. Without brackets the
+// range is the whole text, from 0 to the largest int. The setting before the
+// bracket is read as by [ParseFeature].
+func ParseFeatureRange(s string) (FeatureRange, error) {
+	r := FeatureRange{End: math.MaxInt}
+	if i := strings.IndexByte(s, '['); i >= 0 {
+		if !strings.HasSuffix(s, "]") {
+			return FeatureRange{}, fmt.Errorf("%w: feature range %q is not closed", ErrInvalidArgument, s)
+		}
+		spec := s[i+1 : len(s)-1]
+		s = s[:i]
+		lo, hi, colon := strings.Cut(spec, ":")
+		var err error
+		if lo != "" {
+			if r.Start, err = strconv.Atoi(lo); err != nil || r.Start < 0 {
+				return FeatureRange{}, fmt.Errorf("%w: bad feature range start %q", ErrInvalidArgument, lo)
+			}
+		}
+		switch {
+		case !colon:
+			if lo == "" {
+				return FeatureRange{}, fmt.Errorf("%w: empty feature range in %q", ErrInvalidArgument, s)
+			}
+			r.End = r.Start + 1
+		case hi != "":
+			if r.End, err = strconv.Atoi(hi); err != nil || r.End < 0 {
+				return FeatureRange{}, fmt.Errorf("%w: bad feature range end %q", ErrInvalidArgument, hi)
+			}
+		}
+	}
+	f, err := ParseFeature(s)
+	if err != nil {
+		return FeatureRange{}, err
+	}
+	r.Feature = f
+	return r, nil
 }

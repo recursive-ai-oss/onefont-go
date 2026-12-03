@@ -57,6 +57,21 @@ type Hebrew struct{ Default }
 // NewHebrew returns the Hebrew shaper.
 func NewHebrew() Shaper { return &Hebrew{} }
 
+// Finish zeroes the advance of a combining mark the face has no glyph for,
+// when the face has no GPOS mark feature for Hebrew. Glyph 0 is in no GDEF
+// class, so the engine's class-based zeroing misses it, and a Hebrew point
+// would otherwise take a full-width notdef box beside its letter.
+func (h *Hebrew) Finish(c *Context, b *otlayout.Buffer) {
+	if !h.hebrewMode {
+		return
+	}
+	for i, id := range b.ID {
+		if id == 0 && i < len(b.Ax) && IsMark(rune(b.Cp[i])) {
+			b.Ax[i] = 0
+		}
+	}
+}
+
 // Prepare normalises, composes presentation forms when the face cannot place
 // marks itself, and orders the Hebrew points.
 func (h *Hebrew) Prepare(c *Context, t *Text) {

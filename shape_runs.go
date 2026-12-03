@@ -57,6 +57,7 @@ func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...Shape
 			start := min(max(tr.Start, 0), len(text))
 			end := min(max(tr.End, start), len(text))
 			s.params.dir, s.params.carried = optDir, carried
+			s.params.rangeBase = start
 			if tr.Direction != DirectionAuto {
 				s.params.dir = tr.Direction
 			}
