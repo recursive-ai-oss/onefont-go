@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"reflect"
 	"testing"
 
 	"recursiveai.org/go/onefont/internal/fonttest"
@@ -37,5 +38,24 @@ func TestHebrewMissingMarkHasNoAdvance(t *testing.T) {
 	l := shapeString(t, f, "A\u05b0", WithScript("Latn"))
 	if l.AdvanceX[len(l.AdvanceX)-1] == 0 && l.Glyphs[len(l.Glyphs)-1] == 0 {
 		t.Errorf("a missing mark in Latin text has no advance: %v", l.AdvanceX)
+	}
+}
+
+// With no space glyph to stand in for them, default-ignorable characters
+// leave no glyph in the run.
+func TestIgnorablesWithoutSpaceGlyphAreDropped(t *testing.T) {
+	f, err := Parse(fonttest.TrueType())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.GlyphIndex(' ') != 0 {
+		t.Skip("the test font has a space glyph")
+	}
+	r := shapeString(t, f, "A\ufe0f\u00adB\u200b", WithOrigins())
+	if want := []GlyphID{1, 2}; !reflect.DeepEqual(r.Glyphs, want) {
+		t.Errorf("glyphs %v, want %v", r.Glyphs, want)
+	}
+	if len(r.Clusters) != 2 || len(r.AdvanceX) != 2 || len(r.OffsetY) != 2 || len(r.Origins) != 2 {
+		t.Errorf("slices out of step: %d %d %d %d", len(r.Clusters), len(r.AdvanceX), len(r.OffsetY), len(r.Origins))
 	}
 }

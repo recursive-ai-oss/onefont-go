@@ -154,7 +154,7 @@ func (s *Shaper) ShapeText(text string, chain *FallbackChain, opts ...ShapeOptio
 		// The Shaper's own scratch chain does the splitting, so the caller's
 		// chain is only read.
 		cs := &s.chain
-		cs.fonts = chain.fonts
+		cs.fonts, cs.emoji, cs.color = chain.fonts, chain.emoji, chain.color
 		var run Run
 		var pieces []FontRun
 		for _, para := range s.bidi.Paragraphs() {

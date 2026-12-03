@@ -40,12 +40,13 @@ type Shaper struct {
 	params shapeParams
 	text   shaping.Text
 
-	runes   []rune
-	cluster []uint32 // cluster value (byte offset) per input rune
-	offsets []int    // byte offset per input rune, kept only for WithOrigins
-	feats   []otlayout.Feature
-	rfeats  []otlayout.Feature // ranged features, one entry per tag
-	cuts    []int              // grapheme boundaries, for WithGraphemeClusters
+	runes         []rune
+	cluster       []uint32 // cluster value (byte offset) per input rune
+	offsets       []int    // byte offset per input rune, kept only for WithOrigins
+	feats         []otlayout.Feature
+	rfeats        []otlayout.Feature // ranged features, one entry per tag
+	dropIgnorable bool               // the last run had no space glyph: ignorables are not output
+	cuts          []int              // grapheme boundaries, for WithGraphemeClusters
 
 	bidi  Bidi          // scratch of ShapeText
 	chain FallbackChain // scratch of ShapeText: the splitting state
@@ -501,6 +502,10 @@ func (s *Shaper) cleanUp(beh shaping.Behavior) {
 		b.ZeroMarkAdvances()
 	}
 	space := s.glyph(' ')
+	// Without a space glyph to stand in for them, default-ignorable
+	// characters (variation selectors, soft hyphens, joiners) leave no glyph
+	// at all.
+	s.dropIgnorable = space == 0 && beh&shaping.KeepIgnorables == 0
 	upem := int32(s.face.UnitsPerEm())
 	for i := range b.ID {
 		if b.ID[i] == 0 && space != 0 {
@@ -520,16 +525,17 @@ func (s *Shaper) cleanUp(beh shaping.Behavior) {
 func (s *Shaper) output(dst *Run) {
 	b := &s.buf
 	for i := range b.ID {
+		if s.dropIgnorable && b.Props[i]&otlayout.PropDefaultIgnorable != 0 {
+			continue
+		}
 		dst.Glyphs = append(dst.Glyphs, GlyphID(b.ID[i]))
 		dst.Clusters = append(dst.Clusters, int(b.Cluster[i]))
-	}
-	dst.AdvanceX = append(dst.AdvanceX, b.Ax...)
-	dst.AdvanceY = append(dst.AdvanceY, b.Ay...)
-	dst.OffsetX = append(dst.OffsetX, b.Dx...)
-	dst.OffsetY = append(dst.OffsetY, b.Dy...)
-	if s.params.origins {
-		for _, k := range b.Src {
-			dst.Origins = append(dst.Origins, s.offsets[min(int(k), len(s.offsets)-1)])
+		dst.AdvanceX = append(dst.AdvanceX, b.Ax[i])
+		dst.AdvanceY = append(dst.AdvanceY, b.Ay[i])
+		dst.OffsetX = append(dst.OffsetX, b.Dx[i])
+		dst.OffsetY = append(dst.OffsetY, b.Dy[i])
+		if s.params.origins {
+			dst.Origins = append(dst.Origins, s.offsets[min(int(b.Src[i]), len(s.offsets)-1)])
 		}
 	}
 }

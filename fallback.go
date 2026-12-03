@@ -4,6 +4,7 @@ import (
 	"iter"
 
 	"recursiveai.org/go/onefont/internal/segment"
+	"recursiveai.org/go/onefont/internal/ucd"
 )
 
 // FontRun is a stretch of text drawn with one font of a chain: the byte range
@@ -42,12 +43,77 @@ type FallbackChain struct {
 	fonts []Font
 	seg   segment.Segmenter
 	cuts  []int
+
+	emoji bool   // WithEmojiPresentation
+	color []bool // per font: has colour glyphs; set with emoji
 }
 
 // NewFallbackChain returns a chain over fonts, in order of preference. The
 // slice is copied.
 func NewFallbackChain(fonts ...Font) *FallbackChain {
 	return &FallbackChain{fonts: append([]Font(nil), fonts...)}
+}
+
+// WithEmojiPresentation returns a copy of the chain that draws emoji the way
+// a browser does. A cluster is an emoji sequence when it holds a variation
+// selector 16 (U+FE0F), a combining enclosing keycap (U+20E3), a zero width
+// joiner after a pictograph, an emoji modifier (U+1F3FB to U+1F3FF) or a pair
+// of regional indicators (a flag). Such a cluster takes the first font that
+// covers its first code point and has colour glyphs (a CBDT, COLR, sbix or
+// SVG table), even when an earlier font covers the first code point too, as
+// the digit of a keycap or the heart of an emoji-style heart does; when no
+// colour font covers it the usual rule applies. Clusters that are not emoji
+// sequences, and those with the text variation selector (U+FE0E), follow the
+// usual rule. The default chain does not do this: its rule is the plain
+// first covering font.
+func (c *FallbackChain) WithEmojiPresentation() *FallbackChain {
+	n := NewFallbackChain(c.fonts...)
+	n.emoji = true
+	n.color = make([]bool, len(n.fonts))
+	for i, f := range n.fonts {
+		n.color[i] = hasColorGlyphs(f)
+	}
+	return n
+}
+
+// hasColorGlyphs reports whether f is a face or instance with a table of
+// colour glyphs.
+func hasColorGlyphs(f Font) bool {
+	if f == nil {
+		return false
+	}
+	face, _ := f.shapeFont()
+	if face == nil {
+		return false
+	}
+	for _, t := range [...]string{"CBDT", "COLR", "sbix", "SVG "} {
+		if face.HasTable(MakeTag(t)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEmojiSequence reports whether the cluster is one of the sequences that
+// ask for emoji presentation; see WithEmojiPresentation.
+func isEmojiSequence(cl []rune) bool {
+	if len(cl) < 2 {
+		return false
+	}
+	ri := 0
+	for i, r := range cl {
+		switch {
+		case r == 0xFE0E:
+			return false
+		case r == 0xFE0F, r == 0x20E3, r >= 0x1F3FB && r <= 0x1F3FF:
+			return true
+		case r == 0x200D && i > 0 && ucd.ExtendedPictographic(cl[i-1]):
+			return true
+		case r >= 0x1F1E6 && r <= 0x1F1FF:
+			ri++
+		}
+	}
+	return ri >= 2
 }
 
 // Len returns the number of fonts in the chain.
@@ -86,6 +152,14 @@ func (c *FallbackChain) appendRuns(dst []FontRun, text []rune) []FontRun {
 			font = dst[len(dst)-1].Font
 		} else {
 			font = c.choose(text[start])
+			if c.emoji && isEmojiSequence(text[start:end]) {
+				for i, f := range c.fonts {
+					if c.color[i] && f.GlyphIndex(text[start]) != 0 {
+						font = i
+						break
+					}
+				}
+			}
 		}
 		if n := len(dst); n > base && dst[n-1].Font == font {
 			dst[n-1].End = end
@@ -123,7 +197,7 @@ func isInvisible(r rune) bool {
 // same chain.
 func (c *FallbackChain) Runs(text string) iter.Seq[FontRun] {
 	return func(yield func(FontRun) bool) {
-		tmp := FallbackChain{fonts: c.fonts}
+		tmp := FallbackChain{fonts: c.fonts, emoji: c.emoji, color: c.color}
 		for _, r := range tmp.AppendRuns(nil, text) {
 			if !yield(r) {
 				return
