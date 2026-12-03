@@ -31,6 +31,13 @@ follows [Semantic Versioning](https://semver.org/).
   about 1.1 MiB of tables). Text outside the lists stays together up to the
   next word. `Segmenter.NoDictionary` restores the rules of UAX #14 alone.
 
+### Changed
+
+- Line breaking for Thai, Lao, Khmer and Burmese now uses the built-in word
+  lists by default, so `LineBreaks` and `Lines` return breaks between the words
+  of such a run where 1.0.0 returned none. `Segmenter.NoDictionary` restores
+  the rules of UAX #14 alone.
+
 ### Fixed
 
 - The tatweel (U+0640) takes its joining forms like a dual-joining letter, so
