@@ -4,6 +4,37 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Web fonts:** `UnwrapWebFont` unpacks WOFF 1.0 and WOFF 2.0 files (including
+  WOFF2 collections and the `glyf`, `loca` and `hmtx` transforms) to a plain
+  font for `Parse`; `IsWebFont` tells the two apart and `WithMaxFontSize`
+  bounds the unpacked size (default 64 MiB). The Brotli decoder it needs is
+  our own, in the standard library only, with the RFC 7932 dictionary.
+- **Hinting data:** `Face.GlyphDescription` and `Instance.GlyphDescription`
+  give a glyph's points, contour ends, instructions and composite components,
+  and `Face.Hinting` the `fpgm`, `prep`, `cvt `, `gasp` and `maxp` data a
+  TrueType interpreter needs.
+- **Shaping:** `WithGraphemeClusters` makes clusters whole UAX #29 grapheme
+  clusters (conjuncts included, GB9c); `WithFeatureRanges`, `FeatureRange` and
+  `ParseFeatureRange` limit a feature to part of the text (`liga[3:5]`).
+- **Fallback:** `FallbackChain.WithEmojiPresentation` sends emoji sequences
+  (variation selector 16, keycaps, ZWJ sequences, modifiers, flags) to the
+  first colour font that covers them.
+
+### Fixed
+
+- The tatweel (U+0640) takes its joining forms like a dual-joining letter, so
+  a leading, trailing or medial tatweel joins its neighbours.
+- Hebrew points the font has no glyph for no longer add their advance width.
+- A font with no space glyph no longer shows default-ignorable characters
+  (variation selectors, joiners, soft hyphens) as `.notdef` boxes: they leave
+  no glyph, as in HarfBuzz.
+- A cluster with the text variation selector (U+FE0E) never counts as an
+  emoji sequence, wherever the selector stands.
+
 ## [1.0.0] - 2026-12-02
 
 First release.

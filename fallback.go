@@ -100,11 +100,14 @@ func isEmojiSequence(cl []rune) bool {
 	if len(cl) < 2 {
 		return false
 	}
+	for _, r := range cl {
+		if r == 0xFE0E {
+			return false
+		}
+	}
 	ri := 0
 	for i, r := range cl {
 		switch {
-		case r == 0xFE0E:
-			return false
 		case r == 0xFE0F, r == 0x20E3, r >= 0x1F3FB && r <= 0x1F3FF:
 			return true
 		case r == 0x200D && i > 0 && ucd.ExtendedPictographic(cl[i-1]):
