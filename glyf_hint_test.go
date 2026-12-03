@@ -67,7 +67,7 @@ func TestGlyphDescriptionSimpleAndComposite(t *testing.T) {
 
 func TestGlyphDescriptionInstructionsAndTables(t *testing.T) {
 	prog := []byte{0xB0, 0x01, 0x2F, 0x00} // PUSHB[0] 1; MDAP[1]; NPUSHB-free padding
-	glyph := fonttest.SimpleGlyph([]int{2}, []fonttest.GlyphPoint{{0, 0, true}, {100, 0, true}, {50, 80, false}}, prog)
+	glyph := fonttest.SimpleGlyph([]int{2}, []fonttest.GlyphPoint{{X: 0, Y: 0, On: true}, {X: 100, Y: 0, On: true}, {X: 50, Y: 80, On: false}}, prog)
 	base := fonttest.Custom([][]byte{nil, glyph}, fonttest.CmapSub{Plat: 3, Enc: 1, Data: fonttest.Raw.Cmap4(map[int]int{0x41: 1})})
 	maxp := join(be16(1, 0), be16(2, 100, 20, 1, 4, 2, 10, 3, 1, 1, 0, 0, 0, 0, 0)) // version 1.0
 	gasp := join(be16(1, 2), be16(8, 2), be16(0xFFFF, 3))
