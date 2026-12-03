@@ -10,12 +10,15 @@ type GlyphPoint struct {
 
 // simpleGlyph encodes a simple glyph with the short-vector, same-value and
 // repeat-flag compressions, so readers meet every flag form.
-func simpleGlyph(ends []int, pts []GlyphPoint) []byte {
+func simpleGlyph(ends []int, pts []GlyphPoint) []byte { return SimpleGlyph(ends, pts, nil) }
+
+// SimpleGlyph is simpleGlyph with a hinting program in the glyph.
+func SimpleGlyph(ends []int, pts []GlyphPoint, instr []byte) []byte {
 	b := cat(u16(len(ends)), u16(0), u16(0), u16(1000), u16(1000))
 	for _, e := range ends {
 		b = cat(b, u16(e))
 	}
-	b = cat(b, u16(0)) // no instructions
+	b = cat(b, u16(len(instr)), instr)
 	var flags, xs, ys []byte
 	px, py := 0, 0
 	var prev byte

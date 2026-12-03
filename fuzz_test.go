@@ -29,7 +29,30 @@ func exercise(t testing.TB, f *Face) {
 		f.LegacyKern(g, g)
 	}
 	n := min(f.NumGlyphs(), 64)
+	h1, h2 := f.Hinting(), f.Hinting()
+	if !reflect.DeepEqual(h1, h2) {
+		t.Fatal("Hinting not deterministic")
+	}
 	for g := range n {
+		d1, de1 := f.GlyphDescription(GlyphID(g))
+		d2, de2 := f.GlyphDescription(GlyphID(g))
+		if (de1 == nil) != (de2 == nil) || de1 == nil && !reflect.DeepEqual(d1, d2) {
+			t.Fatalf("glyph %d description not deterministic", g)
+		}
+		if de1 == nil {
+			prev := -1
+			for _, e := range d1.Ends {
+				if e <= prev || e >= len(d1.Points) {
+					t.Fatalf("glyph %d: contour ends %v for %d points", g, d1.Ends, len(d1.Points))
+				}
+				prev = e
+			}
+			for _, c := range d1.Components {
+				if c.FirstPoint < 0 || c.NumPoints < 0 || c.FirstPoint+c.NumPoints > len(d1.Points) {
+					t.Fatalf("glyph %d: component range %d+%d of %d points", g, c.FirstPoint, c.NumPoints, len(d1.Points))
+				}
+			}
+		}
 		f.HMetrics(GlyphID(g))
 		var p1, p2 Path
 		e1 := f.Outline(GlyphID(g), &p1)

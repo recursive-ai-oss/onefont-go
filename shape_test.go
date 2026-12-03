@@ -175,13 +175,11 @@ func TestShapeRTLIsVisualOrder(t *testing.T) {
 func TestShapeZWJAndMarksJoinCluster(t *testing.T) {
 	f, _ := Parse(fonttest.TrueType())
 	r := shapeString(t, f, "A\u200dB\u0301C")
-	// A, ZWJ (hidden), B, acute (unmapped here), C (unmapped).
-	if want := []int{0, 0, 4, 4, 7}; !reflect.DeepEqual(r.Clusters, want) {
+	// A, B, acute (unmapped here), C (unmapped). The font has no space glyph
+	// to stand in for the zero width joiner, so it leaves no glyph, as in
+	// hb-shape, and the acute keeps the cluster of the letter it follows.
+	if want := []int{0, 4, 4, 7}; !reflect.DeepEqual(r.Clusters, want) {
 		t.Errorf("clusters %v, want %v", r.Clusters, want)
-	}
-	// A zero width joiner has no advance.
-	if r.AdvanceX[1] != 0 {
-		t.Errorf("ZWJ advance %d", r.AdvanceX[1])
 	}
 }
 

@@ -103,6 +103,9 @@ func (f *Face) loadGlyf(s *outlineScratch, gid int, vc *varCtx) error {
 			}
 			if top > 0 {
 				mergeComponent(s, &s.stack[top-1], child.basePt)
+				if top == 1 && s.wantRanges {
+					s.ranges = append(s.ranges, [2]int{child.basePt, len(s.xs)})
+				}
 			}
 			continue
 		}

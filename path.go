@@ -155,6 +155,11 @@ type outlineScratch struct {
 	touched                  []bool
 	ptsShared, ptsPriv       []int32
 	comp                     []float32 // component offset deltas of the open composites, x then y per component
+
+	// With wantRanges, loadGlyf records the first point and the end of each
+	// direct component of the glyph it loads, for GlyphDescription.
+	ranges     [][2]int
+	wantRanges bool
 }
 
 func (f *Face) getScratch() *outlineScratch {
