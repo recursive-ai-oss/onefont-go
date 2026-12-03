@@ -25,7 +25,8 @@
 // gives an error that wraps [ErrInvalidFont] (or [ErrUnsupportedFormat],
 // [ErrFaceIndex], [ErrGlyphID]), never a panic. The caller must not change
 // the bytes while the Face is in use. TrueType, CFF, CFF2 and TrueType
-// Collections are read; WOFF and WOFF2 are not. [Font] is implemented by
+// Collections are read; WOFF and WOFF2 files are unpacked first with
+// [UnwrapWebFont]. [Font] is implemented by
 // *Face and *Instance, and is what shaping, fallback and kerning take.
 //
 // # Shaping

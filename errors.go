@@ -14,7 +14,7 @@ var (
 	ErrInvalidFont = errors.New("onefont: invalid font")
 
 	// ErrUnsupportedFormat reports a well-formed font in a form this package
-	// does not read: a WOFF or WOFF2 wrapper, a Type 1 sfnt wrapper, or a font
+	// does not read: a WOFF or WOFF2 file (unpack it with [UnwrapWebFont]), a Type 1 sfnt wrapper, or a font
 	// with no outline table at all.
 	ErrUnsupportedFormat = errors.New("onefont: unsupported font format")
 

@@ -316,8 +316,11 @@ func reconstruct(entries []entry, budget *int) error {
 }
 
 func wrapBrotli(err error) error {
+	// The decoder is given the size the table directory promises, which the
+	// caller's limit has already approved; a longer stream contradicts the
+	// directory.
 	if err == brotli.ErrTooLarge {
-		return ErrTooLarge
+		return invalid("decompressed data is longer than the table directory says")
 	}
 	return invalid("Brotli data: " + err.Error())
 }

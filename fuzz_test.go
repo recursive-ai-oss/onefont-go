@@ -1,6 +1,7 @@
 package onefont
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -248,5 +249,33 @@ func FuzzCFF2(f *testing.F) {
 			t.Fatal(err)
 		}
 		exercise(t, fc)
+	})
+}
+
+// FuzzUnwrapWebFont feeds arbitrary bytes to the WOFF and WOFF2 reader: it
+// must not panic, must stay within the size limit, must give the same answer
+// twice, and what it returns must be safe to parse.
+func FuzzUnwrapWebFont(f *testing.F) {
+	for _, name := range []string{"truetype.woff", "truetype.woff2", "truetype-untransformed.woff2", "cff.woff2", "cff2.woff", "collection.woff2", "bomb.woff2"} {
+		if b, err := os.ReadFile(filepath.Join("testdata", "webfont", name)); err == nil {
+			f.Add(b)
+		}
+	}
+	const limit = 1 << 20
+	f.Fuzz(func(t *testing.T, data []byte) {
+		out, err := UnwrapWebFont(data, WithMaxFontSize(limit))
+		if err != nil {
+			return
+		}
+		if len(out) > limit {
+			t.Fatalf("result of %d bytes passes the %d limit", len(out), limit)
+		}
+		again, err2 := UnwrapWebFont(data, WithMaxFontSize(limit))
+		if err2 != nil || !bytes.Equal(out, again) {
+			t.Fatal("two unwraps differ")
+		}
+		if face, err := Parse(out); err == nil {
+			exercise(t, face)
+		}
 	})
 }

@@ -153,7 +153,7 @@ func WithFace(index int) Option { return func(o *options) { o.face = index } }
 // data. Everything else is read when asked for. The Face keeps data; it does
 // not copy it.
 //
-// Errors wrap ErrInvalidFont, ErrUnsupportedFormat (WOFF, WOFF2) or
+// Errors wrap ErrInvalidFont, ErrUnsupportedFormat (a WOFF or WOFF2 file: see UnwrapWebFont) or
 // ErrFaceIndex. Parse never panics on any input.
 func Parse(data []byte, opts ...Option) (*Face, error) {
 	var o options
@@ -200,7 +200,7 @@ func checkSfntVersion(data []byte) error {
 	case 0x00010000, 'O'<<24 | 'T'<<16 | 'T'<<8 | 'O', 't'<<24 | 'r'<<16 | 'u'<<8 | 'e':
 		return nil
 	case 'w'<<24 | 'O'<<16 | 'F'<<8 | 'F', 'w'<<24 | 'O'<<16 | 'F'<<8 | '2':
-		return unsupported("sfnt", "WOFF containers are not read; unwrap the font first")
+		return unsupported("sfnt", "Parse does not read WOFF containers; call UnwrapWebFont first")
 	case 't'<<24 | 'y'<<16 | 'p'<<8 | '1':
 		return unsupported("sfnt", "Type 1 sfnt wrapper")
 	}
