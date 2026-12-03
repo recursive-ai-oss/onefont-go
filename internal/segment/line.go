@@ -47,6 +47,17 @@ func (s *Segmenter) Lines(dst []Break, text []rune) []Break {
 	if n == 0 {
 		return dst
 	}
+	if s.Dictionary {
+		base := len(dst)
+		dst = s.lines(dst, text)
+		return s.addDictionaryBreaks(dst, base, text)
+	}
+	return s.lines(dst, text)
+}
+
+// lines is Lines without the dictionary pass.
+func (s *Segmenter) lines(dst []Break, text []rune) []Break {
+	n := len(text)
 
 	// LB9 and LB10: a combining mark or ZWJ attaches to the character before
 	// it, unless that is a hard break, space or ZW, in which case it stands

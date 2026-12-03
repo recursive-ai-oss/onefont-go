@@ -8,6 +8,8 @@ package segment
 
 import (
 	"unicode/utf8"
+
+	"recursiveai.org/go/onefont/internal/dict"
 )
 
 // MaxText is the most runes of a text that are processed; the per-unit
@@ -17,6 +19,14 @@ const MaxText = 1<<31 - 8
 // Segmenter finds boundaries in text. The zero value is ready to use. A
 // Segmenter is not safe for concurrent use.
 type Segmenter struct {
+	// Dictionary makes Lines add word boundaries inside runs of Thai, Lao,
+	// Khmer and Burmese text, which UAX #14 leaves to a dictionary.
+	Dictionary bool
+
+	dict  dict.Segmenter
+	cuts  []int // scratch of the dictionary pass
+	merge []Break
+
 	runes []rune
 	offs  []int // byte offset of every rune of the last decoded string, and its length
 
