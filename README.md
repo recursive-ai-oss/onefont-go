@@ -115,7 +115,9 @@ has the map of the API, the units and offsets rules and the concurrency table.
 - **Bidi:** UAX #9 at Unicode 17.0.0: paragraph and explicit levels, isolates,
   brackets, line reordering (rules L1 and L2) and mirroring lookup.
 - **Segmentation:** UAX #14 line breaks (with the mandatory flag) and UAX #29
-  grapheme, word and sentence boundaries, default rules, Unicode 17.0.0.
+  grapheme, word and sentence boundaries, default rules, Unicode 17.0.0. Line
+  breaking also finds word boundaries in Thai, Lao, Khmer and Burmese text with
+  built-in word lists (`Segmenter.NoDictionary` turns that off).
 - **Fallback:** a font per grapheme cluster over a chain of faces you supply,
   each run shaped with its own font's tables.
 - **Unicode data:** generated from the Unicode Character Database by
@@ -208,4 +210,6 @@ github.com/rivo/uniseg v0.4.7.
 Licensed under either of the MIT licence ([LICENSE-MIT](LICENSE-MIT)) or the Apache License 2.0
 ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Copyright Recursive AI, LLC.
 
-The Unicode Character Database tables generated into this module are covered by the Unicode License v3.
+The Unicode Character Database tables generated into this module are covered by the Unicode License v3. The
+word lists behind dictionary line breaking come from the ICU project's data files; their notices are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

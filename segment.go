@@ -17,8 +17,9 @@ type LineBreak struct {
 
 // Segmenter finds line break opportunities (UAX #14) and grapheme cluster,
 // word and sentence boundaries (UAX #29) for Unicode 17.0.0, with the
-// default rules and no tailoring: no locale rules, no dictionary for
-// scripts without spaces, no abbreviation lists.
+// default rules and no tailoring: no locale rules and no abbreviation lists.
+// The one addition is line breaking in Thai, Lao, Khmer and Burmese, which
+// UAX #14 leaves to a dictionary: see [Segmenter.NoDictionary].
 //
 // The Append methods take a string and report byte offsets. Every kind
 // reports the same thing, the boundaries after offset 0 up to len(text), so
@@ -31,6 +32,16 @@ type LineBreak struct {
 // does, so every invalid byte is a rune of its own. At most 2³¹−1 runes of a
 // text are processed.
 type Segmenter struct {
+	// NoDictionary turns off dictionary line breaking. By default
+	// AppendLineBreaks also allows a break between the words of a run of
+	// Thai, Lao, Khmer or Burmese letters, found by matching word lists
+	// built into the library, as browsers do; the rules of UAX #14 alone
+	// (class SA, handled as alphabetic text) allow none inside the run. The
+	// word lists do not cover every word: characters outside them stay
+	// together up to the next word. The field is read at each call and
+	// affects only line breaks.
+	NoDictionary bool
+
 	s     segment.Segmenter
 	lines []segment.Break // scratch of AppendLineBreaks
 }
@@ -72,6 +83,7 @@ func (s *Segmenter) AppendSentenceBreaks(dst []int, text string) []int {
 // when the line must end there. Empty text has none.
 func (s *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
 	runes, offs := s.s.Decode(text)
+	s.s.Dictionary = !s.NoDictionary
 	s.lines = s.s.Lines(s.lines[:0], runes)
 	for _, b := range s.lines {
 		dst = append(dst, LineBreak{Pos: offs[b.Pos], Mandatory: b.Mandatory})
