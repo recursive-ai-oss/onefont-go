@@ -44,7 +44,7 @@ func addShapeSeeds(f *testing.F) {
 	f.Add(fonttest.CFF(), "A\u0323\u0301\u0301\u035d B\u0345", byte(0))
 	if dir := os.Getenv("ONEFONT_KIT"); dir != "" {
 		for _, name := range []string{"NotoSans-Shaping-Subset.ttf", "NotoSansHebrew-Subset-Regular.ttf", "NotoSansCJK-Subset.otf", "NotoSansArabic-Subset-Regular.ttf",
-			"derived/NotoSans-Shaping-NoGPOS.ttf", "derived/NotoSansHebrew-NoGPOS.ttf", "derived/NotoSansArabic-NoGPOS.ttf"} {
+			"nogpos/NotoSans-Shaping-NoGPOS.ttf", "nogpos/NotoSansHebrew-NoGPOS.ttf", "nogpos/NotoSansArabic-NoGPOS.ttf"} {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", name)); err == nil {
 				f.Add(data, "Efficient fi \u05d0\u05b0\u05bc \u3042\u6f22 e\u0301\u0323 \u0644\u0627\u064e\u0651\u0654", byte(1))
 			}
