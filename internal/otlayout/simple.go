@@ -85,7 +85,7 @@ type Simple struct {
 	gpos  []simpleLookup
 	inert [][]byte // first coverages of the lookups that must never apply
 
-	pages  [][]glyphInfo
+	pages  []*[1 << simplePageBits]glyphInfo
 	legacy []pairEntry
 }
 
@@ -96,7 +96,7 @@ func (p *Plan) NewSimple(h SimpleHooks) *Simple {
 		return nil
 	}
 	sp := &Simple{gdef: p.gdef, hooks: h}
-	sp.pages = make([][]glyphInfo, (h.NumGlyphs+1<<simplePageBits-1)>>simplePageBits)
+	sp.pages = make([]*[1 << simplePageBits]glyphInfo, (h.NumGlyphs+1<<simplePageBits-1)>>simplePageBits)
 	if !sp.compile(p, GSUB) || !sp.compile(p, GPOS) {
 		return nil
 	}
@@ -225,17 +225,27 @@ var otherGlyph = glyphInfo{state: glyphOther}
 
 // info returns what is known of glyph gid, working it out on first use.
 func (sp *Simple) info(gid uint32) *glyphInfo {
+	if p := gid >> simplePageBits; int(p) < len(sp.pages) {
+		if pg := sp.pages[p]; pg != nil {
+			if gi := &pg[gid&(1<<simplePageBits-1)]; gi.state != glyphUnknown {
+				return gi
+			}
+		}
+	}
+	return sp.infoSlow(gid)
+}
+
+func (sp *Simple) infoSlow(gid uint32) *glyphInfo {
 	if int(gid) >= sp.hooks.NumGlyphs {
 		return &otherGlyph
 	}
-	pg := &sp.pages[gid>>simplePageBits]
-	if *pg == nil {
-		*pg = make([]glyphInfo, 1<<simplePageBits)
+	pg := sp.pages[gid>>simplePageBits]
+	if pg == nil {
+		pg = new([1 << simplePageBits]glyphInfo)
+		sp.pages[gid>>simplePageBits] = pg
 	}
-	gi := &(*pg)[gid&(1<<simplePageBits-1)]
-	if gi.state == glyphUnknown {
-		sp.fill(gi, gid)
-	}
+	gi := &pg[gid&(1<<simplePageBits-1)]
+	sp.fill(gi, gid)
 	return gi
 }
 
