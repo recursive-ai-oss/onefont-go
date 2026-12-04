@@ -4,6 +4,32 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - 1.2.0
+
+### Changed
+
+- **Plain text shapes several times faster.** A run of letters, digits and
+  punctuation with no combining marks, joiners or variation selectors, shaped
+  with a face (not an instance of a variable face) from left to right, no
+  longer walks every lookup of the font at every glyph. When the font's
+  substitutions are single and ligature lookups and its positioning is pair
+  kerning (or the legacy `kern` table), and every other lookup provably cannot
+  start at a glyph of the run, the run is shaped from per-face and per-plan
+  caches. The result is identical to what the general path gives, glyph for
+  glyph, cluster for cluster, advance for advance. Anything else (marks, other
+  lookups that cover the run's glyphs, right-to-left runs, grapheme clusters,
+  feature ranges, instances, scripts with their own shaper) takes the general
+  path as before. English prose in Liberation Sans shapes about 7 times
+  faster, short table cells about 8 times faster.
+- `Segmenter.AppendLineBreaks` breaks ASCII text without decoding it or
+  consulting the property tables, and the common pairs of line break classes
+  are decided first for all text; line breaking of ASCII is about 2.8 times
+  faster. Results are unchanged.
+- `FallbackChain.Runs` and `FallbackChain.AppendRuns`: a chain of one font
+  gives its single run without finding grapheme clusters, ASCII text is split
+  without decoding, and `Runs` reuses its working buffers between calls.
+  Results are unchanged.
+
 ## [1.1.1] - 2026-12-03
 
 ### Fixed

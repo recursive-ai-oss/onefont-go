@@ -11,11 +11,12 @@ type Break struct {
 
 // Per-unit flags, taken from the unit's first character.
 const (
-	fEA     = 1 << iota // East_Asian_Width is F, W or H
-	fPi                 // General_Category Pi
-	fPf                 // General_Category Pf
-	fDotted             // U+25CC DOTTED CIRCLE
-	fCnPict             // unassigned and Extended_Pictographic
+	fEA      = 1 << iota // East_Asian_Width is F, W or H
+	fPi                  // General_Category Pi
+	fPf                  // General_Category Pf
+	fDotted              // U+25CC DOTTED CIRCLE
+	fCnPict              // unassigned and Extended_Pictographic
+	fEndsZWJ             // the unit's last character is a zero width joiner
 )
 
 const none = 0xFF // a class that matches no rule
@@ -66,45 +67,106 @@ func (s *Segmenter) lines(dst []Break, text []rune) []Break {
 	s.typ = growU8(s.typ, n)[:0]
 	s.flag = growU8(s.flag, n)[:0]
 	for i, r := range text {
-		c := resolveLB(r, ucd.LineBreakOf(r))
-		if c == ucd.LB_CM || c == ucd.LB_ZWJ {
-			if k := len(s.typ); k > 0 {
-				switch s.typ[k-1] {
-				case ucd.LB_BK, ucd.LB_CR, ucd.LB_LF, ucd.LB_NL, ucd.LB_SP, ucd.LB_ZW:
-				default:
-					continue
+		var c, f uint8
+		if r < 0x80 {
+			p := asciiProps[r]
+			c, f = p[0], p[1]
+		} else {
+			c, f = unitProps(r)
+		}
+		s.addUnit(i, r, c, f)
+	}
+	return s.breaks(dst, n)
+}
+
+// LinesASCII is Lines for a text of ASCII characters only, given as a
+// string: positions are byte offsets, which are rune indices here. It gives
+// the breaks Lines gives for the same characters, without decoding.
+func (s *Segmenter) LinesASCII(dst []Break, text string) []Break {
+	n := len(text)
+	if n == 0 {
+		return dst
+	}
+	s.start = growI32(s.start, n)[:0]
+	s.typ = growU8(s.typ, n)[:0]
+	s.flag = growU8(s.flag, n)[:0]
+	for i := 0; i < n; i++ {
+		b := text[i]
+		p := asciiProps[b&0x7F]
+		s.addUnit(i, rune(b), p[0], p[1])
+	}
+	return s.breaks(dst, n)
+}
+
+// unitProps returns the line break class of r after rule LB1 and the unit
+// flags that come from r when it heads a unit.
+func unitProps(r rune) (c, f uint8) {
+	c = resolveLB(r, ucd.LineBreakOf(r))
+	switch ucd.EastAsianWidthOf(r) {
+	case ucd.EA_F, ucd.EA_W, ucd.EA_H:
+		f |= fEA
+	}
+	switch c {
+	case ucd.LB_QU:
+		switch ucd.GeneralCategoryOf(r) {
+		case ucd.GC_Pi:
+			f |= fPi
+		case ucd.GC_Pf:
+			f |= fPf
+		}
+	case ucd.LB_AL:
+		if r == 0x25CC {
+			f |= fDotted
+		}
+	}
+	if ucd.ExtendedPictographic(r) && ucd.GeneralCategoryOf(r) == ucd.GC_Cn {
+		f |= fCnPict // LB30b
+	}
+	return c, f
+}
+
+// asciiProps is unitProps for every ASCII character: most text is, and the
+// property tables cost more than the rules that follow.
+var asciiProps = func() (t [128][2]uint8) {
+	for r := range rune(128) {
+		t[r][0], t[r][1] = unitProps(r)
+	}
+	return
+}()
+
+// addUnit folds character r, number i of the text, with class c and flags f
+// into the units: it attaches to the unit before it or starts one.
+func (s *Segmenter) addUnit(i int, r rune, c, f uint8) {
+	if c == ucd.LB_CM || c == ucd.LB_ZWJ {
+		if k := len(s.typ); k > 0 {
+			switch s.typ[k-1] {
+			case ucd.LB_BK, ucd.LB_CR, ucd.LB_LF, ucd.LB_NL, ucd.LB_SP, ucd.LB_ZW:
+			default:
+				// LB8a looks at whether the character before a boundary is
+				// a ZWJ: keep that for the unit's last character.
+				s.flag[k-1] &^= fEndsZWJ
+				if r == 0x200D {
+					s.flag[k-1] |= fEndsZWJ
 				}
-			}
-			s.start = append(s.start, int32(i))
-			s.typ = append(s.typ, ucd.LB_AL) // LB10: as U+0041
-			s.flag = append(s.flag, 0)
-			continue
-		}
-		var f uint8
-		switch ucd.EastAsianWidthOf(r) {
-		case ucd.EA_F, ucd.EA_W, ucd.EA_H:
-			f |= fEA
-		}
-		switch c {
-		case ucd.LB_QU:
-			switch ucd.GeneralCategoryOf(r) {
-			case ucd.GC_Pi:
-				f |= fPi
-			case ucd.GC_Pf:
-				f |= fPf
-			}
-		case ucd.LB_AL:
-			if r == 0x25CC {
-				f |= fDotted
+				return
 			}
 		}
-		if ucd.ExtendedPictographic(r) && ucd.GeneralCategoryOf(r) == ucd.GC_Cn {
-			f |= fCnPict // LB30b
+		var z uint8
+		if r == 0x200D {
+			z = fEndsZWJ
 		}
 		s.start = append(s.start, int32(i))
-		s.typ = append(s.typ, c)
-		s.flag = append(s.flag, f)
+		s.typ = append(s.typ, ucd.LB_AL) // LB10: as U+0041
+		s.flag = append(s.flag, z)
+		return
 	}
+	s.start = append(s.start, int32(i))
+	s.typ = append(s.typ, c)
+	s.flag = append(s.flag, f)
+}
+
+// breaks applies rules LB3 to LB31 to the units, for a text of n characters.
+func (s *Segmenter) breaks(dst []Break, n int) []Break {
 	t, fl, st := s.typ, s.flag, s.start
 	nu := len(t)
 
@@ -160,6 +222,15 @@ func (s *Segmenter) lines(dst []Break, text []rune) []Break {
 
 		brk, mand := false, false
 		switch {
+		// Three pairs make most of the text. Each result is what the rules
+		// below give for the pair whatever the state, so they come first:
+		case p == ucd.LB_AL && c == ucd.LB_AL: // LB28; no rule before it applies
+		case c == ucd.LB_SP && p != ucd.LB_BK && p != ucd.LB_CR && p != ucd.LB_LF && p != ucd.LB_NL: // LB7
+		case p == ucd.LB_SP && c == ucd.LB_AL:
+			// LB8 breaks after a ZW and its spaces; LB14 and LB15a keep a
+			// space after an opening punctuation or an initial quote with
+			// what follows; otherwise LB18 breaks after a space.
+			brk = lns == ucd.LB_ZW || (lns != ucd.LB_OP && !initialQuote)
 		case p == ucd.LB_BK: // LB4
 			brk, mand = true, true
 		case p == ucd.LB_CR && c == ucd.LB_LF: // LB5
@@ -169,7 +240,7 @@ func (s *Segmenter) lines(dst []Break, text []rune) []Break {
 		case c == ucd.LB_SP || c == ucd.LB_ZW: // LB7
 		case lns == ucd.LB_ZW: // LB8: a break follows ZW and the spaces after it
 			brk = true
-		case text[st[u]-1] == 0x200D: // LB8a
+		case fl[j]&fEndsZWJ != 0: // LB8a
 		case c == ucd.LB_WJ || p == ucd.LB_WJ: // LB11
 		case p == ucd.LB_GL: // LB12
 		case c == ucd.LB_GL && p != ucd.LB_SP && p != ucd.LB_BA && p != ucd.LB_HY && p != ucd.LB_HH: // LB12a

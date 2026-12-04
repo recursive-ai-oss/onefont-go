@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"iter"
+	"sync"
 
 	"recursiveai.org/go/onefont/internal/segment"
 	"recursiveai.org/go/onefont/internal/ucd"
@@ -43,6 +44,8 @@ type FallbackChain struct {
 	fonts []Font
 	seg   segment.Segmenter
 	cuts  []int
+
+	noShortcut bool // tests: always take the general path
 
 	emoji bool   // WithEmojiPresentation
 	color []bool // per font: has colour glyphs; set with emoji
@@ -133,14 +136,50 @@ func (c *FallbackChain) Font(i int) Font {
 // AppendRuns appends to dst the runs of text, with byte offsets, and returns
 // the extended slice. The runs tile the text in order and none is empty.
 func (c *FallbackChain) AppendRuns(dst []FontRun, text string) []FontRun {
-	if len(c.fonts) == 0 {
+	if len(c.fonts) == 0 || len(text) == 0 {
 		return dst
+	}
+	if len(text) < segment.MaxText && !c.noShortcut {
+		if len(c.fonts) == 1 {
+			// Every cluster takes the only font, covered or not.
+			return append(dst, FontRun{0, len(text), 0})
+		}
+		if isASCII(text) {
+			return c.appendRunsASCII(dst, text)
+		}
 	}
 	runes, offs := c.seg.Decode(text)
 	base := len(dst)
 	dst = c.appendRuns(dst, runes)
 	for i := base; i < len(dst); i++ {
 		dst[i].Start, dst[i].End = offs[dst[i].Start], offs[dst[i].End]
+	}
+	return dst
+}
+
+// appendRunsASCII is AppendRuns for ASCII text, where every character is a
+// grapheme cluster of its own except a carriage return with the line feed
+// after it (UAX #29, GB3), and no cluster is an emoji sequence.
+func (c *FallbackChain) appendRunsASCII(dst []FontRun, text string) []FontRun {
+	base := len(dst)
+	for i := 0; i < len(text); {
+		r := rune(text[i])
+		end := i + 1
+		if r == '\r' && end < len(text) && text[end] == '\n' {
+			end++
+		}
+		var font int
+		if len(dst) > base && isInvisible(r) {
+			font = dst[len(dst)-1].Font
+		} else {
+			font = c.choose(r)
+		}
+		if n := len(dst); n > base && dst[n-1].Font == font {
+			dst[n-1].End = end
+		} else {
+			dst = append(dst, FontRun{i, end, font})
+		}
+		i = end
 	}
 	return dst
 }
@@ -200,14 +239,37 @@ func isInvisible(r rune) bool {
 // same chain.
 func (c *FallbackChain) Runs(text string) iter.Seq[FontRun] {
 	return func(yield func(FontRun) bool) {
-		tmp := FallbackChain{fonts: c.fonts, emoji: c.emoji, color: c.color}
-		for _, r := range tmp.AppendRuns(nil, text) {
+		if len(c.fonts) == 1 && len(text) > 0 && len(text) < segment.MaxText && !c.noShortcut {
+			yield(FontRun{0, len(text), 0})
+			return
+		}
+		sc, _ := runScratchPool.Get().(*runScratch)
+		if sc == nil {
+			sc = new(runScratch)
+		}
+		sc.chain.fonts, sc.chain.emoji, sc.chain.color, sc.chain.noShortcut = c.fonts, c.emoji, c.color, c.noShortcut
+		sc.runs = sc.chain.AppendRuns(sc.runs[:0], text)
+		defer func() {
+			// Keep the buffers, not what the chain refers to.
+			sc.chain.fonts, sc.chain.color = nil, nil
+			runScratchPool.Put(sc)
+		}()
+		for _, r := range sc.runs {
 			if !yield(r) {
 				return
 			}
 		}
 	}
 }
+
+// runScratch is the working state one Runs iteration uses: pooled, so
+// iterating allocates nothing once the buffers have grown.
+type runScratch struct {
+	chain FallbackChain
+	runs  []FontRun
+}
+
+var runScratchPool sync.Pool
 
 // FontRuns splits text over fonts with a new chain; see FallbackChain for the
 // rule. Offsets are bytes.

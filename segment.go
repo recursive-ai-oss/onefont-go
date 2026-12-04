@@ -42,6 +42,8 @@ type Segmenter struct {
 	// affects only line breaks.
 	NoDictionary bool
 
+	noASCII bool // tests: always take the general path
+
 	s     segment.Segmenter
 	lines []segment.Break // scratch of AppendLineBreaks
 }
@@ -82,6 +84,14 @@ func (s *Segmenter) AppendSentenceBreaks(dst []int, text string) []int {
 // feed, vertical tab or a line or paragraph separator). A break is Mandatory
 // when the line must end there. Empty text has none.
 func (s *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
+	if len(text) < segment.MaxText && !s.noASCII && isASCII(text) {
+		// ASCII text needs no decoding, no byte offsets and no dictionary.
+		s.lines = s.s.LinesASCII(s.lines[:0], text)
+		for _, b := range s.lines {
+			dst = append(dst, LineBreak{Pos: b.Pos, Mandatory: b.Mandatory})
+		}
+		return dst
+	}
 	runes, offs := s.s.Decode(text)
 	s.s.Dictionary = !s.NoDictionary
 	s.lines = s.s.Lines(s.lines[:0], runes)
@@ -89,6 +99,16 @@ func (s *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
 		dst = append(dst, LineBreak{Pos: offs[b.Pos], Mandatory: b.Mandatory})
 	}
 	return dst
+}
+
+// isASCII reports whether every byte of text is below 0x80.
+func isASCII(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // dropStart removes a leading offset 0 from dst[from:]: the internal

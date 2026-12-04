@@ -14,18 +14,20 @@ import (
 const planCacheSize = 8
 
 type planEntry struct {
-	face     *Face
-	coords   []int16
-	script   ucd.Script
-	language string
-	dir      otlayout.Direction
-	features []otlayout.Feature
-	ranged   []otlayout.Feature // tags and largest values of the ranged features
-	plan     *otlayout.Plan
-	ctx      shaping.Context // everything but the face callbacks
-	kernless bool            // GPOS has no kern feature for this script
-	kernOff  bool            // the caller turned kern off
-	used     uint64
+	face      *Face
+	coords    []int16
+	script    ucd.Script
+	language  string
+	dir       otlayout.Direction
+	features  []otlayout.Feature
+	ranged    []otlayout.Feature // tags and largest values of the ranged features
+	plan      *otlayout.Plan
+	ctx       shaping.Context  // everything but the face callbacks
+	kernless  bool             // GPOS has no kern feature for this script
+	kernOff   bool             // the caller turned kern off
+	simple    *otlayout.Simple // plain-run shortcut for the plan, when fastState is fastOK
+	fastState uint8
+	used      uint64
 }
 
 // Shaper is a reusable shaping buffer. Calling [Shaper.Shape] again with the
@@ -55,6 +57,12 @@ type Shaper struct {
 	plans   [planCacheSize]planEntry
 	nplans  int
 	tick    uint64
+
+	fids     []uint32 // scratch of the plain-run path: glyphs and clusters
+	fcl      []uint32
+	rcaches  [runeCacheFaces]*runeCache
+	noFast   bool // tests: always take the general path
+	fastHits int  // runs the plain-run path shaped, for tests
 
 	markPath  Path // scratch of placeMarks
 	face      *Face
@@ -122,6 +130,10 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 		return fmt.Errorf("%w: text of %d bytes is longer than %d", ErrLimit, len(text), maxShapeText)
 	}
 	s.face, s.inst = face, inst
+	if s.shapeFast(dst, text) {
+		return nil
+	}
+	dst.reset()
 	s.decode(text)
 	n := len(s.runes)
 	if n == 0 {
