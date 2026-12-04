@@ -19,8 +19,8 @@ follows [Semantic Versioning](https://semver.org/).
   glyph, cluster for cluster, advance for advance. Anything else (marks, other
   lookups that cover the run's glyphs, right-to-left runs, grapheme clusters,
   feature ranges, instances, scripts with their own shaper) takes the general
-  path as before. English prose in Liberation Sans shapes about 7 times
-  faster, short table cells about 8 times faster.
+  path as before. English prose in Liberation Sans shapes about 9 times
+  faster, short table cells about 10 times faster.
 - `Segmenter.AppendLineBreaks` breaks ASCII text without decoding it or
   consulting the property tables, and the common pairs of line break classes
   are decided first for all text; line breaking of ASCII is about 2.8 times
