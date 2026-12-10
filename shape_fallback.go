@@ -42,9 +42,10 @@ type ShapedRun struct {
 // [ErrInvalidArgument] or [ErrLimit], and the iteration ends. A non-empty text
 // shaped over a chain with no fonts yields that error once.
 //
-// The Run is reused between iterations, so copy what you keep. The chain's
-// scratch buffers and s are used while the iteration runs, so neither may be
-// used elsewhere at the same time.
+// The Run is reused between iterations, so copy what you keep. The Run, the
+// pieces and the splitting state are s's own buffers, so a warm Shaper
+// iterating a text allocates nothing; s is in use while the iteration runs
+// and must not be used elsewhere at the same time. The chain is only read.
 func (c *FallbackChain) ShapeRuns(s *Shaper, text string, opts ...ShapeOption) iter.Seq2[ShapedRun, error] {
 	return func(yield func(ShapedRun, error) bool) {
 		if len(text) == 0 {
@@ -54,17 +55,47 @@ func (c *FallbackChain) ShapeRuns(s *Shaper, text string, opts ...ShapeOption) i
 			yield(ShapedRun{}, errEmptyChain)
 			return
 		}
-		var run Run
-		for _, fr := range c.AppendRuns(nil, text) {
-			if err := c.shapePiece(s, &run, text, fr, opts); err != nil {
+		if s.glyphFn == nil {
+			s.init()
+		}
+		if len(text) > maxShapeText {
+			yield(ShapedRun{}, fmt.Errorf("%w: text of %d bytes is longer than %d", ErrLimit, len(text), maxShapeText))
+			return
+		}
+		s.params = shapeParams{features: s.params.features[:0]}
+		for _, o := range opts {
+			o(&s.params)
+		}
+		base, carried := s.params.dir, s.params.carried
+		nfeat := len(s.params.features)
+		// The Shaper's scratch chain and buffers do the splitting and hold the
+		// run, so the chain is only read and a steady-state call allocates
+		// nothing.
+		cs := &s.chain
+		cs.fonts, cs.emoji, cs.color = c.fonts, c.emoji, c.color
+		run := &s.run
+		s.pieces = cs.AppendRuns(s.pieces[:0], text)
+		for k := range s.pieces {
+			fr := s.pieces[k]
+			font := c.Font(fr.Font)
+			if font == nil {
+				yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font},
+					fmt.Errorf("%w: font %d of the fallback chain is nil", ErrInvalidArgument, fr.Font))
+				return
+			}
+			s.params.features = s.params.features[:nfeat]
+			s.params.dir, s.params.carried = base, carried
+			s.params.rangeBase = fr.Start
+			if err := s.shapeWithParams(run, text[fr.Start:fr.End], font); err != nil {
 				yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font}, err)
 				return
 			}
+			offsetRun(run, fr.Start)
 			level := BidiLevel(0)
 			if run.Direction == DirectionRTL {
 				level = 1
 			}
-			if !yield(ShapedRun{fr.Start, fr.End, fr.Font, level, &run}, nil) {
+			if !yield(ShapedRun{fr.Start, fr.End, fr.Font, level, run}, nil) {
 				return
 			}
 		}
@@ -72,21 +103,6 @@ func (c *FallbackChain) ShapeRuns(s *Shaper, text string, opts ...ShapeOption) i
 }
 
 var errEmptyChain = fmt.Errorf("%w: the fallback chain has no fonts", ErrInvalidArgument)
-
-// shapePiece shapes text[fr.Start:fr.End] with the chain's font fr.Font into
-// run, with clusters and origins counted from the start of text.
-func (c *FallbackChain) shapePiece(s *Shaper, run *Run, text string, fr FontRun, opts []ShapeOption) error {
-	font := c.Font(fr.Font)
-	if font == nil {
-		return fmt.Errorf("%w: font %d of the fallback chain is nil", ErrInvalidArgument, fr.Font)
-	}
-	base := fr.Start
-	if err := s.Shape(run, text[fr.Start:fr.End], font, append(opts[:len(opts):len(opts)], func(p *shapeParams) { p.rangeBase = base })...); err != nil {
-		return err
-	}
-	offsetRun(run, fr.Start)
-	return nil
-}
 
 // offsetRun adds off to the clusters and origins of run.
 func offsetRun(run *Run, off int) {
@@ -155,8 +171,9 @@ func (s *Shaper) ShapeText(text string, chain *FallbackChain, opts ...ShapeOptio
 		// chain is only read.
 		cs := &s.chain
 		cs.fonts, cs.emoji, cs.color = chain.fonts, chain.emoji, chain.color
-		var run Run
-		var pieces []FontRun
+		run := &s.run
+		pieces := s.pieces
+		defer func() { s.pieces = pieces[:0] }()
 		for _, para := range s.bidi.Paragraphs() {
 			for br := range s.bidi.Runs(para.Start, para.End) {
 				pieces = cs.AppendRuns(pieces[:0], text[br.Start:br.End])
@@ -179,12 +196,12 @@ func (s *Shaper) ShapeText(text string, chain *FallbackChain, opts ...ShapeOptio
 					if br.RTL() {
 						s.params.dir = DirectionRTL
 					}
-					if err := s.shapeWithParams(&run, text[fr.Start:fr.End], font); err != nil {
+					if err := s.shapeWithParams(run, text[fr.Start:fr.End], font); err != nil {
 						yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font}, err)
 						return
 					}
-					offsetRun(&run, fr.Start)
-					if !yield(ShapedRun{fr.Start, fr.End, fr.Font, br.Level, &run}, nil) {
+					offsetRun(run, fr.Start)
+					if !yield(ShapedRun{fr.Start, fr.End, fr.Font, br.Level, run}, nil) {
 						return
 					}
 				}

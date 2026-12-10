@@ -50,8 +50,10 @@ type Shaper struct {
 	dropIgnorable bool               // the last run had no space glyph: ignorables are not output
 	cuts          []int              // grapheme boundaries, for WithGraphemeClusters
 
-	bidi  Bidi          // scratch of ShapeText
-	chain FallbackChain // scratch of ShapeText: the splitting state
+	bidi   Bidi          // scratch of ShapeText
+	chain  FallbackChain // scratch of ShapeText and ShapeRuns: the splitting state
+	run    Run           // the run those iterators yield, reused between pieces
+	pieces []FontRun     // their pieces
 
 	shapers [numShaperKinds]shaping.Shaper
 	plans   [planCacheSize]planEntry

@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `FallbackChain.ShapeRuns` and `Shaper.ShapeText` keep the run, the pieces and the splitting state in the `Shaper`, so a warm `Shaper` iterating a text over a chain allocates nothing (`ShapeRuns`), and `ShapeRuns` only reads its chain, as `ShapeText` does.
+
 ### Added
 
 - **Colour glyph data.** `Face.Colors` and `Instance.Colors` read the `COLR` table: version 0 layer
