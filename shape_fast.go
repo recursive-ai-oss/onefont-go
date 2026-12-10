@@ -143,7 +143,7 @@ func sized[T any](s []T, n int) []T {
 // reports false dst holds nothing useful.
 func (s *Shaper) shapeFast(dst *Run, text string) bool {
 	p := &s.params
-	if len(text) == 0 || s.noFast || s.inst != nil || p.dir == DirectionRTL || p.graphemes || len(p.ranged) != 0 {
+	if len(text) == 0 || s.noFast || s.inst != nil || p.dir == DirectionRTL || p.graphemes || len(p.ranged) != 0 || s.face.morxTable() != nil {
 		return false
 	}
 	rc := s.runeCache(s.face)

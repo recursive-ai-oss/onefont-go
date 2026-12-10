@@ -186,6 +186,9 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 
 	// Steps 3 to 5: substitution, advances, positioning.
 	e.plan.ApplyGSUB(b)
+	if m := s.face.morxTable(); m != nil {
+		b.ApplyMorx(m)
+	}
 	if b.Overflow {
 		dst.reset()
 		return ErrLimit
