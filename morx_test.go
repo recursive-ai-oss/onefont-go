@@ -96,6 +96,29 @@ func TestMorxLigature(t *testing.T) {
 	}
 }
 
+// A three part sequence (as in a family emoji: person, joiner, person) is one
+// ligature; a sequence that breaks off leaves its glyphs alone.
+func TestMorxLigatureOfThree(t *testing.T) {
+	comps := make([]int, 12)
+	comps[1] = 1
+	// States: 0 -A-> entry 1 (state 1); 1 -B-> entry 2 (state 2); 2 -C-> entry 3.
+	body := fonttest.MorxLigature(nCls, letterClasses(),
+		[][]int{{0, 0, 0, 0, 1, 0, 0}, {0, 0, 0, 0, 0, 2, 0}, {0, 0, 0, 0, 0, 0, 3}},
+		[][]int{{0, 0, 0}, {1, 0x8000, 0}, {2, 0x8000, 0}, {0, 0xA000, 0}},
+		[]uint32{0, 0, 0xC0000000}, comps, []int{0, 9})
+	f := morxFont(t, fonttest.Morx(1, fonttest.MorxSubtable{Kind: 2, Body: body}))
+	got, cl := shapeIDs(t, f, "ABCDABC")
+	if !reflect.DeepEqual(got, []GlyphID{9, 4, 9}) || !reflect.DeepEqual(cl, []int{0, 3, 4}) {
+		t.Errorf("ABCDABC: %v %v", got, cl)
+	}
+	// AB then D: the machine returns to the start without a ligature; the
+	// glyphs stay, and a later C does not complete the abandoned sequence.
+	got, _ = shapeIDs(t, f, "ABDC")
+	if !reflect.DeepEqual(got, []GlyphID{1, 2, 4, 3}) {
+		t.Errorf("ABDC: %v", got)
+	}
+}
+
 func TestMorxRearrangement(t *testing.T) {
 	want := map[int]string{
 		1: "BCDEA", 2: "EABCD", 3: "EBCDA", 4: "CDEAB", 5: "CDEBA", 6: "DEABC", 7: "EDABC", 8: "DEBCA",

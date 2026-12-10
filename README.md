@@ -118,6 +118,14 @@ has the map of the API, the units and offsets rules and the concurrency table.
   grapheme, word and sentence boundaries, default rules, Unicode 17.0.0. Line
   breaking also finds word boundaries in Thai, Lao, Khmer and Burmese text with
   built-in word lists (`Segmenter.NoDictionary` turns that off).
+- **Colour glyphs:** `COLR` version 0 layers and version 1 paint graphs (every
+  paint format, gradients, transforms, composite modes, clip boxes, variable
+  paints at an instance) with `CPAL` palettes; `sbix` and `CBDT`/`CBLC` bitmaps
+  (the encoded image, strike and placement); `SVG ` documents. The package
+  gives the data; drawing it is the caller's. Faces with no outline table (Noto
+  Color Emoji as Linux ships it) parse, have metrics and shape. Faces with an
+  AAT `morx` table and no GSUB (Apple Color Emoji) shape through it, so flags,
+  keycaps, skin tones and families form.
 - **Fallback:** a font per grapheme cluster over a chain of faces you supply,
   each run shaped with its own font's tables.
 - **Unicode data:** generated from the Unicode Character Database by
@@ -133,14 +141,16 @@ nesting, composite glyphs detect cycles, variation data bounds its region and
 tuple counts, and shaping keeps work, nesting and growth budgets. A lookup
 that would exceed a budget stops being applied and the result is a valid run;
 a request whose result would outgrow the absolute growth limit, or a text over
-1 GiB, returns an error that wraps `ErrLimit`. Other errors wrap
+1 GiB, returns an error that wraps `ErrLimit`; so does font data over the size
+limit of `Parse` (1 GiB, `WithMaxFileSize` changes it). Other errors wrap
 `ErrInvalidFont`, `ErrUnsupportedFormat`, `ErrFaceIndex`, `ErrGlyphID`,
 `ErrInvalidArgument` or `ErrNotFound`. Library code opens no files, uses no
 network and runs no programs.
 
 ## What it does not do
 
-Rasterizing glyphs, running a hinting program, COLR painting, vertical layout
+Rasterizing glyphs, running a hinting program, painting or decoding colour
+glyphs (COLR paints, PNG, JPEG or SVG images), vertical layout
 and paragraph layout belong to the programs built on top. `GlyphDescription`
 and `Hinting` give a hinting interpreter the points, instructions and tables
 it needs. `Parse` reads plain fonts only; `UnwrapWebFont` unpacks WOFF and

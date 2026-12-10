@@ -64,6 +64,18 @@
 // units, y up. TrueType outlines use quadratic curves and CFF outlines cubic
 // ones; neither is converted.
 //
+// # Colour glyphs
+//
+// A face may draw a glyph in colour in four ways, and [Face.ColorFormats] says
+// which a glyph has: COLR version 0 layers and version 1 paint graphs
+// ([Face.Colors], [Instance.Colors]; walk a graph with [Colors.Walk], read
+// palettes with [Face.AppendPalette]), bitmaps in sbix or CBDT/CBLC strikes
+// ([Face.BestBitmap], [Face.BitmapAt]) and SVG documents ([Face.SVGDocument]).
+// The package reads the tables and hands over the data; it never decodes an
+// image or draws a paint. A face with none of glyf, CFF or CFF2 ([Face.HasOutlines])
+// is read like any other, and gives every glyph an empty outline. Shaping a
+// face with an AAT morx table and no GSUB runs the morx chains.
+//
 // # Units and offsets
 //
 // Positions in text are byte offsets into the UTF-8 string, everywhere:
@@ -95,7 +107,7 @@
 //
 // Errors are values to match with errors.Is: the font classes above,
 // [ErrInvalidArgument] for a nil font or an empty chain, [ErrLimit] for a text
-// longer than 1 GiB, [ErrNotFound] for a name that matches nothing. No input
+// longer than 1 GiB or font data over the size limit of [Parse], [ErrNotFound] for a name that matches nothing. No input
 // makes a function in this package panic or run without bound; a limit that a
 // call reaches either returns an error or, inside shaping, shortens the work
 // as described at [Shape].

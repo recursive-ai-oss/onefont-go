@@ -4,6 +4,45 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Colour glyph data.** `Face.Colors` and `Instance.Colors` read the `COLR` table: version 0 layer
+  lists (`Colors.AppendLayers`) and version 1 paint graphs (`Colors.Root`, `Colors.Paint`, `Colors.Layer`,
+  `Colors.AppendStops`, `Colors.ClipBox`, and `Colors.Walk`, which visits a graph in painting order with
+  no allocation, explicit state and limits of 64 levels and 65,536 nodes). All 32 paint formats are
+  decoded into nine `PaintKind`s (layers, solid, linear, radial and sweep gradients, glyph, colour glyph,
+  transform, composite); every transform format arrives as one `Affine`. Variable paints, colour stops
+  and clip boxes take their `ItemVariationStore` deltas at an `Instance`. `Face.NumPalettes`,
+  `Face.AppendPalette`, `Face.PaletteColor` and `Face.PaletteFlags` read `CPAL`. `ForegroundColor` is the
+  palette index that means the text colour.
+- **Colour bitmaps and SVG.** `Face.BitmapStrikes`, `Face.BitmapAt` and `Face.BestBitmap` give the encoded
+  image (PNG, JPEG or TIFF), strike ppem and placement of a glyph in `sbix` (with `dupe` glyphs) and
+  `CBDT`/`CBLC` (index formats 1 to 5, image formats 17, 18 and 19); `Face.SVGDocument` gives the `SVG `
+  document that covers a glyph and whether it is gzip data. `Face.ColorFormats` and
+  `Face.HasColorGlyphs` say which representations a glyph or a face has.
+- **Faces with no outline table** (`CBDT`-only, `sbix`-only and `SVG `-only fonts such as Noto Color Emoji
+  as Linux distributions ship it) parse, report metrics and advances, and shape. `Face.HasOutlines`
+  tells them apart; `Outline` gives every glyph an empty outline instead of an error.
+- **AAT `morx` shaping.** A face with a `morx` table and no `GSUB` is shaped through it: rearrangement
+  (all sixteen verbs), contextual, ligature, noncontextual and insertion subtables, lookup table formats
+  0, 2, 4, 6, 8 and 10, the chain's default features, descending subtables, with bounds on chains,
+  subtables, classes, the ligature stack, glyph count and the number of transitions. Flags, keycaps,
+  skin tones and families form in fonts that use it (Apple Color Emoji).
+- **Parse size limit.** `WithMaxFileSize` and `DefaultMaxFileSize` (1 GiB, enough for installed colour
+  emoji and CJK collections) bound the data `Parse` accepts; the web font limit of `UnwrapWebFont`
+  (`WithMaxFontSize`, 64 MiB) is separate.
+
+### Changed
+
+- A ligature made from a zero width joiner and the characters after it (family sequences in some emoji
+  fonts) is a glyph of its own and is no longer replaced by the space glyph or dropped as a
+  default-ignorable character. A joiner that stays a glyph keeps taking no advance and drawing nothing.
+- `FallbackChain.WithEmojiPresentation` treats a tag sequence (the flag of England) as an emoji sequence.
+- `Face.Outline`, `Face.GlyphBounds` and the path helpers return an empty outline, not
+  `ErrUnsupportedFormat`, for a face that has no outline table.
+
 ## [1.2.0] - 2026-12-03
 
 ### Changed
