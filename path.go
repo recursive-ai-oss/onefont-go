@@ -108,7 +108,8 @@ func (p *Path) All() iter.Seq[PathSegment] {
 // Errors wrap ErrGlyphID (g is not below NumGlyphs), ErrInvalidFont (damaged
 // glyph data, or a limit exceeded: composite depth 32, 4096 components, a
 // charstring of more than 256 thousand operators or deeper than 16
-// subroutines) or ErrUnsupportedFormat (a face with no outlines).
+// subroutines). A face with no outline table at all (colour bitmap and SVG
+// fonts; see [Face.HasOutlines]) gives every glyph an empty outline.
 func (f *Face) Outline(g GlyphID, sink PathSink) error { return f.outline(g, sink, nil) }
 
 // outline draws glyph g at an instance, or at the default design when in is nil.
@@ -130,7 +131,10 @@ func (f *Face) outline(g GlyphID, sink PathSink, in *Instance) error {
 	case OutlineCFF, OutlineCFF2:
 		return f.outlineCFF(g, sink, coords)
 	}
-	return unsupported("", "face has no outline table")
+	// No outline table: colour fonts made of bitmaps, SVG documents or paint
+	// graphs. Every glyph is empty; the colour data is read through
+	// Colors, BitmapAt and SVGDocument.
+	return nil
 }
 
 // GlyphPath returns glyph g's outline as a Path.

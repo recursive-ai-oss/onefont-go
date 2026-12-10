@@ -1,7 +1,7 @@
 # Third-party notices
 
 onefont-go is licensed `MIT OR Apache-2.0` (see `LICENSE-MIT`, `LICENSE-APACHE`). Two kinds of third-party
-data are built into it.
+data are built into it, and test fonts are included.
 
 ## Unicode Character Database
 
@@ -103,3 +103,10 @@ Business Machines Corporation and others.
     ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Test fonts
+
+`testdata/color/` holds two subsets of Noto Color Emoji 2.057 (Copyright 2022 Google Inc., licensed under the
+SIL Open Font License 1.1, `testdata/color/OFL.txt`), used by the colour glyph tests; `testdata/color/README.md`
+lists the source files, their SHA-256 and the subsetting command. `testdata/fonts` and `testdata/webfont` hold
+other OFL-licensed test fonts with their own notices. None of them is part of the library.

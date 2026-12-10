@@ -148,7 +148,13 @@ type Face struct {
 	strikeList []BitmapStrike
 }
 
-type options struct{ face int }
+// DefaultMaxFileSize is the size of font data [Parse] accepts unless
+// [WithMaxFileSize] says otherwise: 1 GiB, enough for the largest installed
+// colour emoji and CJK collections. Web fonts have their own, smaller limit
+// ([WithMaxFontSize] for [UnwrapWebFont], 64 MiB by default).
+const DefaultMaxFileSize = 1 << 30
+
+type options struct{ face, maxSize int }
 
 // Option configures Parse.
 type Option func(*options)
@@ -156,6 +162,12 @@ type Option func(*options)
 // WithFace selects the face of a TrueType Collection by index. The default
 // is 0. A plain font file has one face, index 0.
 func WithFace(index int) Option { return func(o *options) { o.face = index } }
+
+// WithMaxFileSize makes [Parse] refuse font data longer than n bytes with an
+// error wrapping [ErrLimit]. The default is [DefaultMaxFileSize]; a host that
+// parses untrusted fonts passes something smaller (64 MiB is the web font
+// default). A value of 0 or less means the default.
+func WithMaxFileSize(n int) Option { return func(o *options) { o.maxSize = n } }
 
 // Parse reads one face from font data: a TrueType or OpenType font (TrueType
 // or CFF outlines), or a TrueType Collection when WithFace picks a member.
@@ -165,12 +177,18 @@ func WithFace(index int) Option { return func(o *options) { o.face = index } }
 // data. Everything else is read when asked for. The Face keeps data; it does
 // not copy it.
 //
-// Errors wrap ErrInvalidFont, ErrUnsupportedFormat (a WOFF or WOFF2 file: see UnwrapWebFont) or
+// Errors wrap ErrLimit (data over the size limit), ErrInvalidFont, ErrUnsupportedFormat (a WOFF or WOFF2 file: see UnwrapWebFont) or
 // ErrFaceIndex. Parse never panics on any input.
 func Parse(data []byte, opts ...Option) (*Face, error) {
 	var o options
 	for _, fn := range opts {
 		fn(&o)
+	}
+	if o.maxSize <= 0 {
+		o.maxSize = DefaultMaxFileSize
+	}
+	if len(data) > o.maxSize {
+		return nil, fmt.Errorf("%w: font data of %d bytes is longer than %d", ErrLimit, len(data), o.maxSize)
 	}
 	base, err := faceOffset(data, o.face)
 	if err != nil {
@@ -361,6 +379,14 @@ func (f *Face) UnitsPerEm() int32 { return int32(f.upem) }
 
 // NumGlyphs returns maxp.numGlyphs.
 func (f *Face) NumGlyphs() int { return f.numGlyphs }
+
+// HasOutlines reports whether the face has an outline table (glyf, CFF or
+// CFF2). A face without one, such as Noto Color Emoji as Linux distributions
+// ship it (CBDT only) or an sbix-only or SVG-only font, parses and shapes
+// like any other, has metrics and advances, and gives every glyph an empty
+// outline; its pictures are read with [Face.Colors], [Face.BitmapAt] and
+// [Face.SVGDocument].
+func (f *Face) HasOutlines() bool { return f.format != OutlineNone }
 
 // OutlineFormat reports whether the face has TrueType, CFF or CFF2 outlines.
 func (f *Face) OutlineFormat() OutlineFormat { return f.format }

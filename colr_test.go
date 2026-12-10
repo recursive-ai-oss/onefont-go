@@ -102,7 +102,7 @@ func TestColrV1Formats(t *testing.T) {
 		"linear":    fonttest.NewPaint(4, fonttest.Blob24(line), fonttest.B16(1), fonttest.B16(2), fonttest.B16(3), fonttest.B16(4), fonttest.B16(5), fonttest.B16(-6)),
 		"radial":    fonttest.NewPaint(6, fonttest.Blob24(line), fonttest.B16(1), fonttest.B16(2), fonttest.B16(30), fonttest.B16(4), fonttest.B16(5), fonttest.B16(60)),
 		"sweep":     fonttest.NewPaint(8, fonttest.Blob24(line), fonttest.B16(7), fonttest.B16(8), fonttest.B16(0), fonttest.B16(8192)),
-		"transform": fonttest.NewPaint(12, fonttest.Child24(solid(0, 16384)), fonttest.Blob32(affine)),
+		"transform": fonttest.NewPaint(12, fonttest.Child24(solid(0, 16384)), fonttest.Blob24(affine)),
 		"translate": fonttest.NewPaint(14, fonttest.Child24(solid(0, 16384)), fonttest.B16(-5), fonttest.B16(9)),
 		"scale":     fonttest.NewPaint(16, fonttest.Child24(solid(0, 16384)), fonttest.B16(32768), fonttest.B16(8192)), // 2.0 wraps: F2Dot14 -2? see below
 		"scaleC":    fonttest.NewPaint(18, fonttest.Child24(solid(0, 16384)), fonttest.B16(8192), fonttest.B16(8192), fonttest.B16(100), fonttest.B16(200)),
@@ -293,28 +293,23 @@ func TestColrWalkLimits(t *testing.T) {
 	if err := c.Walk(root, func(int, Paint) bool { return true }); !errors.Is(err, ErrLimit) {
 		t.Errorf("self reference: %v", err)
 	}
-	// A graph that fans out 255 ways at each of 3 levels hits the node limit
-	// long before it finishes (255^3 leaves).
+	// A graph that fans out 255 ways at each of three levels (255^3 nodes)
+	// hits the node limit long before it finishes.
 	leaf := solid(0, 16384)
-	layers := []*fonttest.Paint{leaf}
-	l1 := fonttest.NewPaint(1, fonttest.B8(255), fonttest.B32(0))
 	var all []*fonttest.Paint
 	for range 255 {
 		all = append(all, leaf)
 	}
-	_ = layers
-	// Layer list: 255 copies of leaf, then 255 layer paints pointing at them
-	// (index 0 each), then the root pointing at those.
-	all = all[:0]
-	for range 255 {
-		all = append(all, leaf)
-	}
+	l1 := fonttest.NewPaint(1, fonttest.B8(255), fonttest.B32(0))
 	for range 255 {
 		all = append(all, l1)
 	}
-	mid := fonttest.NewPaint(1, fonttest.B8(255), fonttest.B32(255))
-	spec := fonttest.COLRSpec{V1: []fonttest.BasePaint{{Glyph: 1, Paint: mid}}, Layers: all}
-	g := colorFont(t, fonttest.TrueType(), spec, nil, nil)
+	l2 := fonttest.NewPaint(1, fonttest.B8(255), fonttest.B32(255))
+	for range 255 {
+		all = append(all, l2)
+	}
+	rootPaint := fonttest.NewPaint(1, fonttest.B8(255), fonttest.B32(510))
+	g := colorFont(t, fonttest.TrueType(), fonttest.COLRSpec{V1: []fonttest.BasePaint{{Glyph: 1, Paint: rootPaint}}, Layers: all}, nil, nil)
 	gc := g.Colors()
 	r2, _ := gc.Root(1)
 	if err := gc.Walk(r2, func(int, Paint) bool { return true }); !errors.Is(err, ErrLimit) {
@@ -324,8 +319,9 @@ func TestColrWalkLimits(t *testing.T) {
 
 func TestColrVariable(t *testing.T) {
 	// The store has one region (wght +1) and rows of deltas for each field.
-	// Rows: 0 alpha (F2Dot14 units: +4096 = +0.25), 1 x0, 2 y0, 3 stop offset, 4 stop alpha,
-	// 5 translate dx, 6 clip minX, 7 angle.
+	// Rows: 0 alpha (F2Dot14 units: +4096 = +0.25), 1 x0, 2 y0, 3 to 6 the other
+	// gradient fields, 7 and 8 stop offset and alpha, 9 and 10 translation,
+	// 11 to 14 clip box, 15 angle.
 	rows := [][]int{{-4096}, {10}, {-20}, {0}, {0}, {0}, {0}, {2048}, {-8192}, {7}, {1}, {-5}, {0}, {0}, {0}, {4096}}
 	store := fonttest.VarStore(1, []fonttest.Region{{{0, 1, 1}}}, fonttest.VarSet{Regions: []int{0}, Rows: rows})
 	line := fonttest.ColorLine(0, true, []int{0, 0, 16384, 7}, []int{16384, 1, 16384, 0xFFFFFFFF})

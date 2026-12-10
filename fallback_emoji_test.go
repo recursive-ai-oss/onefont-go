@@ -30,7 +30,7 @@ func TestFallbackEmojiPresentation(t *testing.T) {
 		}
 	}
 	// Emoji sequences go to the colour font; the plain chain is unchanged.
-	for _, s := range []string{"A\ufe0f", "A\u20e3", "\U0001F600\u200d\U0001F600", "\U0001F600\U0001F3FD"} {
+	for _, s := range []string{"A\ufe0f", "A\u20e3", "\U0001F600\u200d\U0001F600", "\U0001F600\U0001F3FD", "\U0001F600\U000E0067\U000E007F"} {
 		want := []FontRun{{0, len(s), 1}}
 		if got := runs(emoji, s); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q with emoji presentation: %v, want %v", s, got, want)

@@ -60,8 +60,9 @@ func NewFallbackChain(fonts ...Font) *FallbackChain {
 // WithEmojiPresentation returns a copy of the chain that draws emoji the way
 // a browser does. A cluster is an emoji sequence when it holds a variation
 // selector 16 (U+FE0F), a combining enclosing keycap (U+20E3), a zero width
-// joiner after a pictograph, an emoji modifier (U+1F3FB to U+1F3FF) or a pair
-// of regional indicators (a flag). Such a cluster takes the first font that
+// joiner after a pictograph, an emoji modifier (U+1F3FB to U+1F3FF), a tag
+// character (U+E0020 to U+E007F) after a pictograph (a tag sequence, such as
+// the flag of England) or a pair of regional indicators (a flag). Such a cluster takes the first font that
 // covers its first code point and has colour glyphs (a CBDT, COLR, sbix or
 // SVG table), even when an earlier font covers the first code point too, as
 // the digit of a keycap or the heart of an emoji-style heart does; when no
@@ -114,6 +115,8 @@ func isEmojiSequence(cl []rune) bool {
 		case r == 0xFE0F, r == 0x20E3, r >= 0x1F3FB && r <= 0x1F3FF:
 			return true
 		case r == 0x200D && i > 0 && ucd.ExtendedPictographic(cl[i-1]):
+			return true
+		case r >= 0xE0020 && r <= 0xE007F && ucd.ExtendedPictographic(cl[0]):
 			return true
 		case r >= 0x1F1E6 && r <= 0x1F1FF:
 			ri++

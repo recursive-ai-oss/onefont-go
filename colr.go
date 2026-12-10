@@ -22,8 +22,8 @@ const (
 // work a hostile font can ask for; the numbers are far above what real fonts
 // use.
 const (
-	maxPaintDepth = 24
-	maxPaintNodes = 4096
+	maxPaintDepth = 64
+	maxPaintNodes = 1 << 16
 	maxColorStops = 256
 )
 
@@ -533,11 +533,11 @@ func (c *Colors) Paint(ref PaintRef) (Paint, error) {
 		}
 		p.Kind, p.Glyph = PaintColrGlyph, GlyphID(u16(t, o+1))
 	case 12, 13:
-		if !have(t, o, 8) {
+		if !have(t, o, 7) {
 			return bad()
 		}
 		p.Kind, p.Child = PaintTransform, sub(o+1)
-		m := o + u32(t, o+4)
+		m := o + u24(t, o+4)
 		n := 24
 		if f == 13 {
 			n = 28

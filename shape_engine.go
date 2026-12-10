@@ -553,7 +553,9 @@ func (s *Shaper) cleanUp(beh shaping.Behavior) {
 				b.ID[i], b.Ax[i] = space, upem*w[0]/w[1]
 			}
 		}
-		if b.Props[i]&otlayout.PropDefaultIgnorable != 0 && beh&shaping.KeepIgnorables == 0 {
+		// A ligature made from a joiner and the characters after it (family
+		// sequences in some emoji fonts) is a glyph of its own and stays.
+		if b.Props[i]&otlayout.PropDefaultIgnorable != 0 && b.Props[i]&otlayout.PropLigated == 0 && beh&shaping.KeepIgnorables == 0 {
 			b.Ax[i], b.Ay[i] = 0, 0
 			if space != 0 {
 				b.ID[i] = space
@@ -565,7 +567,7 @@ func (s *Shaper) cleanUp(beh shaping.Behavior) {
 func (s *Shaper) output(dst *Run) {
 	b := &s.buf
 	for i := range b.ID {
-		if s.dropIgnorable && b.Props[i]&otlayout.PropDefaultIgnorable != 0 {
+		if s.dropIgnorable && b.Props[i]&otlayout.PropDefaultIgnorable != 0 && b.Props[i]&otlayout.PropLigated == 0 {
 			continue
 		}
 		dst.Glyphs = append(dst.Glyphs, GlyphID(b.ID[i]))

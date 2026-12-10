@@ -1,5 +1,7 @@
 package fonttest
 
+import "sort"
+
 // Builders for colour glyph tables. They take field values as plain
 // integers so a test can state exactly which bytes a reader will meet.
 
@@ -402,4 +404,57 @@ func SVG(docs ...SVGDoc) []byte {
 		body = cat(body, d.Data)
 	}
 	return cat(u16(0), u32(10), u32(0), list, body)
+}
+
+// Ligature is one GSUB ligature: the component glyphs, first included, and
+// the glyph they become.
+type Ligature struct {
+	Components []int
+	To         int
+}
+
+// GSUBLigatures builds a GSUB table with one ligature lookup under the
+// ccmp feature of the default script.
+func GSUBLigatures(ligs ...Ligature) []byte {
+	firsts := map[int][]Ligature{}
+	var keys []int
+	for _, l := range ligs {
+		if _, ok := firsts[l.Components[0]]; !ok {
+			keys = append(keys, l.Components[0])
+		}
+		firsts[l.Components[0]] = append(firsts[l.Components[0]], l)
+	}
+	sort.Ints(keys)
+	cov := cat(u16(1), u16(len(keys)))
+	for _, k := range keys {
+		cov = cat(cov, u16(k))
+	}
+	covOff := 6 + 2*len(keys)
+	sub := cat(u16(1), u16(covOff), u16(len(keys)))
+	var sets []byte
+	base := covOff + len(cov)
+	for _, k := range keys {
+		sub = cat(sub, u16(base+len(sets)))
+		set := u16(len(firsts[k]))
+		var lb []byte
+		setHdr := 2 + 2*len(firsts[k])
+		for _, l := range firsts[k] {
+			set = cat(set, u16(setHdr+len(lb)))
+			lb = cat(lb, u16(l.To), u16(len(l.Components)))
+			for _, c := range l.Components[1:] {
+				lb = cat(lb, u16(c))
+			}
+		}
+		sets = cat(sets, set, lb)
+	}
+	subtable := cat(sub, cov, sets)
+	lookup := cat(u16(4), u16(0), u16(1), u16(8), subtable)
+	lookupList := cat(u16(1), u16(4), lookup)
+	feature := cat(u16(0), u16(1), u16(0))
+	featureList := cat(u16(1), []byte("ccmp"), u16(8), feature)
+	langSys := cat(u16(0), u16(0xFFFF), u16(1), u16(0))
+	script := cat(u16(4), u16(0), langSys)
+	scriptList := cat(u16(1), []byte("DFLT"), u16(8), script)
+	hdr := 10
+	return cat(u16(1), u16(0), u16(hdr), u16(hdr+len(scriptList)), u16(hdr+len(scriptList)+len(featureList)), scriptList, featureList, lookupList)
 }
