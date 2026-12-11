@@ -143,6 +143,8 @@ type Face struct {
 
 	morxOnce sync.Once
 	morx     *otlayout.Morx
+	featOnce sync.Once
+	feat     []featDefaults
 
 	strikeOnce sync.Once
 	strikeList []BitmapStrike

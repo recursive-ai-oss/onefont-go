@@ -74,7 +74,8 @@
 // The package reads the tables and hands over the data; it never decodes an
 // image or draws a paint. A face with none of glyf, CFF or CFF2 ([Face.HasOutlines])
 // is read like any other, and gives every glyph an empty outline. Shaping a
-// face with an AAT morx table and no GSUB runs the morx chains.
+// face with an AAT morx table and no GSUB runs the morx chains, with the features
+// of [WithFeatures] mapped to AAT feature settings.
 //
 // # Units and offsets
 //

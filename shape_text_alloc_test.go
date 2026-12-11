@@ -62,3 +62,42 @@ func BenchmarkShaperShapeText(b *testing.B) {
 		}
 	}
 }
+
+// The per-frame path of a text layout allocates nothing once warm: shaping a
+// text over a chain, shaping one run, measuring it and finding the line
+// break opportunities.
+func TestFramePathWarmDoesNotAllocate(t *testing.T) {
+	chain := coverChain(t)
+	text := strings.Repeat("ab אב cd ٣٤. ", 40)
+	latin := chain.Font(0)
+	s := NewShaper()
+	var seg Segmenter
+	var run Run
+	var breaks []LineBreak
+	var width int32
+	for name, fn := range map[string]func(){
+		"ShapeText": func() {
+			for sr, err := range s.ShapeText(text, chain, WithLanguage("en")) {
+				if err != nil || sr.Run.Len() == 0 {
+					t.Fatal(err)
+				}
+				width += sr.Run.Width()
+			}
+		},
+		"Shape": func() {
+			if err := s.Shape(&run, "ab cd ab cd", latin); err != nil {
+				t.Fatal(err)
+			}
+			width += run.Width()
+		},
+		"AppendLineBreaks": func() {
+			breaks = seg.AppendLineBreaks(breaks[:0], text)
+		},
+	} {
+		fn()
+		if n := testing.AllocsPerRun(20, fn); n != 0 {
+			t.Errorf("%s: %v allocations per call", name, n)
+		}
+	}
+	_ = width
+}

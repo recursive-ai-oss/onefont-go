@@ -29,14 +29,23 @@ type Morx struct {
 }
 
 type morxChain struct {
-	flags uint32
-	subs  []morxSub
+	flags    uint32 // default sub-feature flags
+	features []byte // the chain's feature table: 12 bytes per entry
+	subs     []morxSub
 }
 
 type morxSub struct {
 	kind       uint8
-	descending bool
+	descending bool   // coverage bit 30: process in reverse order
+	logical    bool   // coverage bit 28: the order is the text's, not the layout's
+	flags      uint32 // sub-feature flags: the subtable runs when they meet the chain's
 	body       []byte // after the 12-byte subtable header
+}
+
+// MorxRequest is one feature setting asked for by the caller: an AAT feature
+// type and selector, as in the font feature registry.
+type MorxRequest struct {
+	Type, Selector uint16
 }
 
 func mu16(b []byte, o int) int {
@@ -75,9 +84,10 @@ func ParseMorx(t []byte) *Morx {
 		ch := morxChain{flags: uint32(mu32(t, pos))}
 		sp := pos + 16 + 12*nFeat
 		end := pos + clen
-		if nFeat > clen/12 {
+		if nFeat > clen/12 || sp > end {
 			break
 		}
+		ch.features = t[pos+16 : sp]
 		for range nSub {
 			if nSubs >= morxMaxSubtables || sp+12 > end {
 				break
@@ -87,9 +97,16 @@ func ParseMorx(t []byte) *Morx {
 				break
 			}
 			nSubs++
-			// Subtables for vertical text only do not apply to horizontal runs.
-			if cov&0x80000000 == 0 && uint32(mu32(t, sp+8))&ch.flags != 0 {
-				ch.subs = append(ch.subs, morxSub{kind: uint8(cov & 0xFF), descending: cov&0x40000000 != 0, body: t[sp+12 : sp+slen]})
+			// Subtables for vertical text only do not apply to horizontal runs,
+			// unless bit 29 says they serve both.
+			if cov&0x80000000 == 0 || cov&0x20000000 != 0 {
+				ch.subs = append(ch.subs, morxSub{
+					kind:       uint8(cov & 0xFF),
+					descending: cov&0x40000000 != 0,
+					logical:    cov&0x10000000 != 0,
+					flags:      uint32(mu32(t, sp+8)),
+					body:       t[sp+12 : sp+slen],
+				})
 			}
 			sp += slen
 		}
@@ -119,21 +136,52 @@ func (b *Buffer) putRec(i int, r glyphRec) {
 	b.Syllable[i], b.LigID[i], b.LigComp[i] = r.syl, r.lig, r.ligc
 }
 
+// chainFlags computes the sub-feature flags of a chain for the requested
+// settings, as the manual describes: they start as the chain's defaults and
+// each feature table entry that was asked for, in table order, clears its
+// disable bits and sets its enable bits.
+func (c *morxChain) chainFlags(req []MorxRequest) uint32 {
+	flags := c.flags
+	if len(req) == 0 {
+		return flags
+	}
+	for o := 0; o+12 <= len(c.features); o += 12 {
+		typ, sel := uint16(mu16(c.features, o)), uint16(mu16(c.features, o+2))
+		for _, r := range req {
+			if r.Type == typ && r.Selector == sel {
+				flags = flags&uint32(mu32(c.features, o+8)) | uint32(mu32(c.features, o+4))
+				break
+			}
+		}
+	}
+	return flags
+}
+
 // ApplyMorx runs the table's chains, in order, over the buffer, which must
 // be in logical order, then removes the glyphs the table deleted and makes
-// the clusters whole again. Descending subtables run over the reversed
-// buffer.
-func (b *Buffer) ApplyMorx(m *Morx) {
+// the clusters whole again. req lists the feature settings the caller asked
+// for; the font's defaults decide the rest.
+//
+// A subtable processes the glyphs in layout order, which is the reverse of
+// the text's order in a right-to-left run, unless its coverage asks for
+// logical order; descending subtables then run the other way round.
+func (b *Buffer) ApplyMorx(m *Morx, req []MorxRequest) {
 	if m == nil || b.Len() == 0 {
 		return
 	}
 	for ci := range m.chains {
-		for si := range m.chains[ci].subs {
-			s := &m.chains[ci].subs[si]
+		ch := &m.chains[ci]
+		flags := ch.chainFlags(req)
+		for si := range ch.subs {
+			s := &ch.subs[si]
+			if s.flags&flags == 0 {
+				continue
+			}
 			if b.Len() > morxMaxGlyphs {
 				break
 			}
-			if s.descending {
+			reverse := s.descending != (b.Dir == RTL && !s.logical)
+			if reverse {
 				b.Reverse()
 			}
 			switch s.kind {
@@ -142,7 +190,7 @@ func (b *Buffer) ApplyMorx(m *Morx) {
 			case 4:
 				b.morxNoncontextual(s)
 			}
-			if s.descending {
+			if reverse {
 				b.Reverse()
 			}
 		}

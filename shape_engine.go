@@ -60,7 +60,8 @@ type Shaper struct {
 	nplans  int
 	tick    uint64
 
-	fids     []uint32 // scratch of the plain-run path: glyphs and clusters
+	aat      []otlayout.MorxRequest // scratch: the call's features as AAT settings
+	fids     []uint32               // scratch of the plain-run path: glyphs and clusters
 	fcl      []uint32
 	rcaches  [runeCacheFaces]*runeCache
 	noFast   bool // tests: always take the general path
@@ -189,7 +190,8 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	// Steps 3 to 5: substitution, advances, positioning.
 	e.plan.ApplyGSUB(b)
 	if m := s.face.morxTable(); m != nil {
-		b.ApplyMorx(m)
+		s.aat = aatRequests(s.aat, s.params.features, s.face.featTable())
+		b.ApplyMorx(m, s.aat)
 	}
 	if b.Overflow {
 		dst.reset()

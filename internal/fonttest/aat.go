@@ -221,3 +221,55 @@ func MorxInsertion(nClasses int, class []byte, states, entries [][]int, glyphs [
 func MorxRearrangement(nClasses int, class []byte, states, entries [][]int) []byte {
 	return STX(nClasses, class, states, entries, nil, 0, nil)
 }
+
+// MorxFeature is one entry of a chain's feature table: the registry type
+// and selector it answers to and the flags it sets and clears.
+type MorxFeature struct {
+	Type, Selector uint16
+	Enable         uint32
+	Disable        uint32 // the complement of the flags the setting turns off
+}
+
+// MorxFeatured builds a morx table with one chain that has a feature table.
+func MorxFeatured(defaultFlags uint32, features []MorxFeature, subs ...MorxSubtable) []byte {
+	b := cat(u16(2), u16(0), u32(1))
+	var ft, body []byte
+	for _, f := range features {
+		ft = cat(ft, u16(int(f.Type)), u16(int(f.Selector)), u32(int(f.Enable)), u32(int(f.Disable)))
+	}
+	for _, s := range subs {
+		f := s.Flags
+		if f == 0 {
+			f = 1
+		}
+		body = cat(body, u32(12+len(s.Body)), u32(int(s.Coverage|uint32(s.Kind))), u32(int(f)), s.Body)
+	}
+	return cat(b, u32(int(defaultFlags)), u32(16+len(ft)+len(body)), u32(len(features)), u32(len(subs)), ft, body)
+}
+
+// FeatType is one feature type of a feat table: whether it is exclusive,
+// the index of its default setting and the setting selectors.
+type FeatType struct {
+	Type      uint16
+	Exclusive bool
+	Default   int // index into Selectors
+	Selectors []uint16
+}
+
+// Feat builds a version 1 feat table.
+func Feat(types ...FeatType) []byte {
+	hdr := cat(u32(0x00010000), u16(len(types)), u16(0), u32(0))
+	pos := 12 + 12*len(types)
+	var names, sets []byte
+	for _, t := range types {
+		flags := 0x4000 | t.Default
+		if t.Exclusive {
+			flags |= 0x8000
+		}
+		names = cat(names, u16(int(t.Type)), u16(len(t.Selectors)), u32(pos+len(sets)), u16(flags), u16(256))
+		for _, s := range t.Selectors {
+			sets = cat(sets, u16(int(s)), u16(256))
+		}
+	}
+	return cat(hdr, names, sets)
+}

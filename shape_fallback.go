@@ -146,64 +146,68 @@ func offsetRun(run *Run, off int) {
 // time. The chain is only read, so one chain may serve several goroutines,
 // each with its own Shaper.
 func (s *Shaper) ShapeText(text string, chain *FallbackChain, opts ...ShapeOption) iter.Seq2[ShapedRun, error] {
-	return func(yield func(ShapedRun, error) bool) {
-		if len(text) == 0 {
-			return
-		}
-		if chain == nil || len(chain.fonts) == 0 {
-			yield(ShapedRun{}, errEmptyChain)
-			return
-		}
-		if len(text) > maxShapeText {
-			yield(ShapedRun{}, fmt.Errorf("%w: text of %d bytes is longer than %d", ErrLimit, len(text), maxShapeText))
-			return
-		}
-		if s.glyphFn == nil {
-			s.init()
-		}
-		s.params = shapeParams{features: s.params.features[:0]}
-		for _, o := range opts {
-			o(&s.params)
-		}
-		base, carried := s.params.dir, s.params.carried
-		s.bidi.Resolve(text, base)
-		// The Shaper's own scratch chain does the splitting, so the caller's
-		// chain is only read.
-		cs := &s.chain
-		cs.fonts, cs.emoji, cs.color = chain.fonts, chain.emoji, chain.color
-		run := &s.run
-		pieces := s.pieces
-		defer func() { s.pieces = pieces[:0] }()
-		for _, para := range s.bidi.Paragraphs() {
-			for br := range s.bidi.Runs(para.Start, para.End) {
-				pieces = cs.AppendRuns(pieces[:0], text[br.Start:br.End])
-				for k := range pieces {
-					fr := pieces[k]
-					if br.RTL() {
-						// A right-to-left run is displayed backwards.
-						fr = pieces[len(pieces)-1-k]
-					}
-					fr.Start += br.Start
-					fr.End += br.Start
-					font := chain.Font(fr.Font)
-					if font == nil {
-						yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font},
-							fmt.Errorf("%w: font %d of the fallback chain is nil", ErrInvalidArgument, fr.Font))
-						return
-					}
-					s.params.dir, s.params.carried = DirectionLTR, carried
-					s.params.rangeBase = fr.Start
-					if br.RTL() {
-						s.params.dir = DirectionRTL
-					}
-					if err := s.shapeWithParams(run, text[fr.Start:fr.End], font); err != nil {
-						yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font}, err)
-						return
-					}
-					offsetRun(run, fr.Start)
-					if !yield(ShapedRun{fr.Start, fr.End, fr.Font, br.Level, run}, nil) {
-						return
-					}
+	// Kept small enough to inline, so that the iterator and the loop body
+	// stay on the caller's stack: a warm Shaper allocates nothing.
+	return func(yield func(ShapedRun, error) bool) { s.shapeText(text, chain, opts, yield) }
+}
+
+func (s *Shaper) shapeText(text string, chain *FallbackChain, opts []ShapeOption, yield func(ShapedRun, error) bool) {
+	if len(text) == 0 {
+		return
+	}
+	if chain == nil || len(chain.fonts) == 0 {
+		yield(ShapedRun{}, errEmptyChain)
+		return
+	}
+	if len(text) > maxShapeText {
+		yield(ShapedRun{}, fmt.Errorf("%w: text of %d bytes is longer than %d", ErrLimit, len(text), maxShapeText))
+		return
+	}
+	if s.glyphFn == nil {
+		s.init()
+	}
+	s.params = shapeParams{features: s.params.features[:0]}
+	for _, o := range opts {
+		o(&s.params)
+	}
+	base, carried := s.params.dir, s.params.carried
+	s.bidi.Resolve(text, base)
+	// The Shaper's own scratch chain does the splitting, so the caller's
+	// chain is only read.
+	cs := &s.chain
+	cs.fonts, cs.emoji, cs.color = chain.fonts, chain.emoji, chain.color
+	run := &s.run
+	pieces := s.pieces
+	defer func() { s.pieces = pieces[:0] }()
+	for _, para := range s.bidi.Paragraphs() {
+		for br := range s.bidi.Runs(para.Start, para.End) {
+			pieces = cs.AppendRuns(pieces[:0], text[br.Start:br.End])
+			for k := range pieces {
+				fr := pieces[k]
+				if br.RTL() {
+					// A right-to-left run is displayed backwards.
+					fr = pieces[len(pieces)-1-k]
+				}
+				fr.Start += br.Start
+				fr.End += br.Start
+				font := chain.Font(fr.Font)
+				if font == nil {
+					yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font},
+						fmt.Errorf("%w: font %d of the fallback chain is nil", ErrInvalidArgument, fr.Font))
+					return
+				}
+				s.params.dir, s.params.carried = DirectionLTR, carried
+				s.params.rangeBase = fr.Start
+				if br.RTL() {
+					s.params.dir = DirectionRTL
+				}
+				if err := s.shapeWithParams(run, text[fr.Start:fr.End], font); err != nil {
+					yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font}, err)
+					return
+				}
+				offsetRun(run, fr.Start)
+				if !yield(ShapedRun{fr.Start, fr.End, fr.Font, br.Level, run}, nil) {
+					return
 				}
 			}
 		}

@@ -8,9 +8,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `Shaper.ShapeText` allocates nothing on a warm `Shaper` (it used to allocate about 6 objects per call): the method is small enough to inline, so its iterator and loop body stay on the caller's stack.
+- Faces that shape through `morx` now run each subtable in the order its coverage asks for. In a right-to-left run a subtable sees the glyphs in layout order, the reverse of the text, unless its coverage sets the logical-order bit (0x10000000); the descending bit then turns that order round. Subtables that serve both horizontal and vertical text (bit 0x20000000) apply to horizontal runs.
 - `FallbackChain.ShapeRuns` and `Shaper.ShapeText` keep the run, the pieces and the splitting state in the `Shaper`, so a warm `Shaper` iterating a text over a chain allocates nothing (`ShapeRuns`), and `ShapeRuns` only reads its chain, as `ShapeText` does.
 
 ### Added
+
+- **`morx` feature requests.** `WithFeatures` now reaches faces that shape through `morx`: the OpenType tags `rlig`, `liga`, `dlig`, `clig`, `hlig`, `smcp`, `pcap`, `c2sc`, `c2pc`, `onum`, `lnum`, `tnum`, `pnum`, `frac`, `afrc`, `sups`, `subs`, `sinf`, `ordn`, `calt`, `swsh`, `cswh`, `zero`, `case`, `cpsp`, `ruby`, `ital`, `mgrk`, `vert`, `vrt2`, `ss01` to `ss20`, and the East Asian form and width tags map to AAT feature type and selector pairs, and each chain's feature table turns its subtables on or off (the chain's default flags decide everything not asked for). Switching off a feature of an exclusive type asks for the default selector the face's `feat` table names.
 
 - **Colour glyph data.** `Face.Colors` and `Instance.Colors` read the `COLR` table: version 0 layer
   lists (`Colors.AppendLayers`) and version 1 paint graphs (`Colors.Root`, `Colors.Paint`, `Colors.Layer`,
