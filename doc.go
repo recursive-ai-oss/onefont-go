@@ -1,8 +1,12 @@
-// Package onefont parses fonts and shapes text in pure Go: sfnt, TrueType and
-// CFF fonts, OpenType shaping with the Arabic, Indic, USE, Thai/Lao and Hangul
-// shapers, Unicode bidi (UAX #9), line and text segmentation (UAX #14,
-// UAX #29) and font fallback. It uses only the standard library and reads no
-// files: fonts come in as byte slices.
+// Package onefont parses fonts, shapes text, resolves bidi, breaks lines and
+// falls back across fonts in pure Go, from the standard library alone: no cgo,
+// no unsafe, no HarfBuzz. Fonts come in as byte slices and the library reads
+// no files. It parses and shapes faster than golang.org/x/image/font/sfnt and
+// go-text/typesetting, allocates nothing per call once its buffers are warm,
+// and covers TrueType, CFF and variable fonts, OpenType shaping with the
+// Arabic, Indic, USE, Thai/Lao and Hangul shapers, Unicode bidi (UAX #9),
+// line and text segmentation (UAX #14, UAX #29) and font fallback. Hostile
+// fonts return errors, never panics.
 //
 // # Two layers
 //
