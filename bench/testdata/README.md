@@ -1,7 +1,7 @@
 # Test fonts
 
 Subsets of Noto fonts under the SIL Open Font License 1.1 (`OFL.txt`), unchanged
-from onefont's conformance kit.
+from onefont's shared test data.
 
 | File | Upstream | Copyright | SHA-256 |
 |---|---|---|---|

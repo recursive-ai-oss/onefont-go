@@ -32,7 +32,7 @@ var complexScripts = []struct{ script, text, font string }{
 func FuzzShapeComplex(f *testing.F) {
 	for i, c := range complexScripts {
 		f.Add(fonttest.TrueType(), c.text, byte(i))
-		if dir := os.Getenv("ONEFONT_KIT"); dir != "" {
+		if dir := os.Getenv("ONEFONT_TEST_DATA"); dir != "" {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", c.font)); err == nil {
 				f.Add(data, c.text, byte(i))
 			}
@@ -64,12 +64,12 @@ func FuzzShapeComplex(f *testing.F) {
 	})
 }
 
-// TestShapeComplexKitFonts shapes every script's text with its own font and
+// TestShapeComplexSharedFonts shapes every script's text with its own font and
 // checks the run: a sweep of the real fonts for panics and broken clusters.
-func TestShapeComplexKitFonts(t *testing.T) {
-	dir := os.Getenv("ONEFONT_KIT")
+func TestShapeComplexSharedFonts(t *testing.T) {
+	dir := os.Getenv("ONEFONT_TEST_DATA")
 	if dir == "" {
-		t.Skip("ONEFONT_KIT not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	s := NewShaper()
 	var run Run

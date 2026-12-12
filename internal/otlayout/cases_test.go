@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-type kitCase struct {
+type dataCase struct {
 	ID        string `json:"id"`
 	Operation struct {
 		Text      json.RawMessage `json:"text"`
@@ -40,7 +40,7 @@ type kitCase struct {
 	} `json:"expect"`
 }
 
-func (c *kitCase) text(dir string) ([]rune, error) {
+func (c *dataCase) text(dir string) ([]rune, error) {
 	if c.Operation.Codepoint != nil {
 		r := make([]rune, len(c.Operation.Codepoint))
 		for i, v := range c.Operation.Codepoint {
@@ -89,20 +89,20 @@ func glyphString(g []outGlyph) string {
 
 // InstanceProvider turns a case's variations into what the test shaper needs
 // of a variable face: normalised coordinates, advances and contour points at
-// that design. The external test file kit_var_test.go sets it from the root
+// that design. The external test file cases_var_test.go sets it from the root
 // package, which the engine's own package cannot import.
 var InstanceProvider func(data []byte, face int, vars map[string]float64) (coords []int16, advance func(gid uint32) int32, points ContourPointFunc, err error)
 
-// TestKitShape runs the kit's shape cases for the default shaper's scripts
+// TestSharedShapeCases runs the shared shape cases for the default shaper's scripts
 // (latin, cjk, hebrew and the variable fonts at their instances)
 // through the engine and compares whole glyph runs with HarfBuzz's. It needs
-// ONEFONT_KIT (a kit checkout) and ONEFONT_UCD (a directory with
+// ONEFONT_TEST_DATA (a checkout of the shared test data) and ONEFONT_UCD (a directory with
 // UnicodeData.txt and CompositionExclusions.txt, for the test shaper's
 // normalisation).
-func TestKitShape(t *testing.T) {
-	root := os.Getenv("ONEFONT_KIT")
+func TestSharedShapeCases(t *testing.T) {
+	root := os.Getenv("ONEFONT_TEST_DATA")
 	if root == "" {
-		t.Skip("ONEFONT_KIT not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	u := loadUCD(t)
 	var buf Buffer
@@ -116,7 +116,7 @@ func TestKitShape(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var c kitCase
+			var c dataCase
 			if err := json.Unmarshal(data, &c); err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestKitShape(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f := kitFont(t, c.Operation.Fonts[0].Path, c.Operation.Fonts[0].Face)
+			f := dataFont(t, c.Operation.Fonts[0].Path, c.Operation.Fonts[0].Face)
 			if len(c.Operation.Args.Variations) > 0 {
 				var err error
 				if f.coords, f.advFn, f.points, err = InstanceProvider(f.data, c.Operation.Fonts[0].Face, c.Operation.Args.Variations); err != nil {
@@ -167,7 +167,7 @@ func TestKitShape(t *testing.T) {
 	for g, v := range total {
 		t.Logf("%s: %d/%d", g, v[0], v[1])
 	}
-	if p := os.Getenv("ONEFONT_KIT_FAILS"); p != "" {
+	if p := os.Getenv("ONEFONT_TEST_FAILS"); p != "" {
 		os.WriteFile(p, []byte(strings.Join(failed, "\n")+"\n"), 0o644)
 	}
 }

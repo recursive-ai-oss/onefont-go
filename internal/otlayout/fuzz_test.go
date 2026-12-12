@@ -31,9 +31,11 @@ func allLookupsPlan(gsub, gpos *Table, gdef *GDEF, noDigest bool) *Plan {
 		}
 		tp := &tablePlan{table: t, stages: make([]planStage, 1)}
 		for i := range min(t.LookupCount(), 64) {
-			pl := planLookup{index: i, mask: GlobalBit, autoZWNJ: true, autoZWJ: true, dig: lookupDigest(t, i)}
+			dig, subs := lookupDigests(t, i)
+			pl := planLookup{index: i, mask: GlobalBit, autoZWNJ: true, autoZWJ: true, dig: dig, subs: subs}
 			if noDigest {
 				pl.dig.setFull()
+				pl.subs = nil
 			}
 			tp.stages[0].lookups = append(tp.stages[0].lookups, pl)
 		}

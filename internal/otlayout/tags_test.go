@@ -61,7 +61,7 @@ func TestParseFeature(t *testing.T) {
 // A font's script and language selection follows the registry: the first
 // available script tag, then DFLT; the language, else the default system.
 func TestSelectScriptAndLanguage(t *testing.T) {
-	f := kitFont(t, "NotoSans-Shaping-Subset.ttf", 0)
+	f := dataFont(t, "NotoSans-Shaping-Subset.ttf", 0)
 	gsub := f.layout("GSUB", false)
 	if gsub == nil {
 		t.Fatal("no GSUB")

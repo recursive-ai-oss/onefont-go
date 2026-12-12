@@ -11,7 +11,7 @@ import (
 )
 
 // exercise reads everything a Face offers. It is the body of the fuzz targets
-// and of the kit-font sweep: nothing may panic and the answers must repeat.
+// and of the shared-font sweep: nothing may panic and the answers must repeat.
 func exercise(t testing.TB, f *Face) {
 	m1 := f.Metrics()
 	if m1 != f.Metrics() {
@@ -103,7 +103,7 @@ func addSeeds(f *testing.F) {
 	f.Add(fonttest.VariableTrueType(true))
 	f.Add(fonttest.CFF2())
 	f.Add(fonttest.Collection(fonttest.TrueType(), fonttest.CFF()))
-	if dir := os.Getenv("ONEFONT_KIT_DIR"); dir != "" {
+	if dir := os.Getenv("ONEFONT_TEST_DATA"); dir != "" {
 		for _, pat := range []string{"fonts/hostile/*", "fonts/NotoSans-Subset-Regular.ttf", "fonts/NotoSansCJK-Subset.otf", "fonts/*Variable*"} {
 			m, _ := filepath.Glob(filepath.Join(dir, pat))
 			for _, p := range m {
@@ -177,13 +177,13 @@ func FuzzCmap(f *testing.F) {
 	})
 }
 
-// TestKitFonts loads every font the kit holds, including its hostile
-// derivatives, and exercises it. The kit's own suite checks the answers; this
-// checks that nothing panics. Set ONEFONT_KIT_DIR to a kit checkout.
-func TestKitFonts(t *testing.T) {
-	dir := os.Getenv("ONEFONT_KIT_DIR")
+// TestSharedFonts loads every font the shared test data holds, including its hostile
+// derivatives, and exercises it. The shared cases check the answers; this
+// checks that nothing panics. Set ONEFONT_TEST_DATA to a checkout of the shared test data.
+func TestSharedFonts(t *testing.T) {
+	dir := os.Getenv("ONEFONT_TEST_DATA")
 	if dir == "" {
-		t.Skip("ONEFONT_KIT_DIR not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "fonts", "*", "*"))
 	more, _ := filepath.Glob(filepath.Join(dir, "fonts", "*"))

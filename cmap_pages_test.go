@@ -9,7 +9,7 @@ import (
 // direct read of the subtable for every code point of the first planes.
 func TestGlyphIndexPagesMatchTable(t *testing.T) {
 	for _, name := range []string{"NotoSans-Shaping-Subset.ttf", "NotoSansCJK-Subset.otf", "NotoSansArabic-Subset-Regular.ttf"} {
-		f := kitFace(t, name)
+		f := dataFace(t, name)
 		for r := rune(-3); r < 0x30000; r++ {
 			if got, want := f.GlyphIndex(r), f.glyphIndexSlow(r); got != want {
 				t.Fatalf("%s: GlyphIndex(%U) = %d, table says %d", name, r, got, want)
@@ -21,7 +21,7 @@ func TestGlyphIndexPagesMatchTable(t *testing.T) {
 // TestGlyphIndexConcurrent fills the page cache from many goroutines; run with
 // -race.
 func TestGlyphIndexConcurrent(t *testing.T) {
-	f := kitFace(t, "NotoSans-Shaping-Subset.ttf")
+	f := dataFace(t, "NotoSans-Shaping-Subset.ttf")
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)

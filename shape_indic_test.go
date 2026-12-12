@@ -77,10 +77,10 @@ func TestIndicHostileText(t *testing.T) {
 
 // Every script's paragraph gives the same glyphs through a reused Shaper
 // and a fresh one, and a repeated paragraph gives a repeated run.
-func TestIndicKitFontsStable(t *testing.T) {
-	dir := os.Getenv("ONEFONT_KIT")
+func TestIndicSharedFontsStable(t *testing.T) {
+	dir := os.Getenv("ONEFONT_TEST_DATA")
 	if dir == "" {
-		t.Skip("ONEFONT_KIT not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	reused := NewShaper()
 	var a, b Run
@@ -116,7 +116,7 @@ func TestIndicKitFontsStable(t *testing.T) {
 func BenchmarkShapeIndic(b *testing.B) {
 	for _, c := range indicTexts {
 		b.Run(c.name, func(b *testing.B) {
-			f := kitFace(b, c.font)
+			f := dataFace(b, c.font)
 			benchShape(b, f, strings.Repeat(c.text, 20), WithScript(c.script))
 		})
 	}
@@ -130,7 +130,7 @@ func FuzzShapeIndic(f *testing.F) {
 	}
 	lf := ligatureFont(f)
 	f.Add(lf.data, "\u0915\u094d\u0937\u093f\u0930\u094d\u200d", byte(0))
-	if dir := os.Getenv("ONEFONT_KIT"); dir != "" {
+	if dir := os.Getenv("ONEFONT_TEST_DATA"); dir != "" {
 		for _, c := range indicTexts {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", c.font)); err == nil {
 				f.Add(data, c.text, byte(len(c.name)))

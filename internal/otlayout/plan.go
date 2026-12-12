@@ -81,7 +81,7 @@ func (pb *PlanBuilder) SetCoords(coords []int16) { pb.coords = append([]int16(ni
 // the design position of the anchor, which is the unhinted result: the
 // contour point exists so a hinted outline can move the anchor with its
 // grid-fitted point (OpenType, GPOS "Anchor table, format 2"). HarfBuzz,
-// which the kit follows, also uses the design coordinates; set this only
+// which the shared test data follows, also uses the design coordinates; set this only
 // when the glyph points of the exact outline being drawn should win.
 func (pb *PlanBuilder) SetContourPoints(fn ContourPointFunc) { pb.points = fn }
 
@@ -266,7 +266,8 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 				}
 			}
 			if !dup {
-				s.lookups = append(s.lookups, planLookup{index: li, mask: mask, autoZWNJ: auto[0], autoZWJ: auto[1], dig: lookupDigest(t, li)})
+				dig, subs := lookupDigests(t, li)
+				s.lookups = append(s.lookups, planLookup{index: li, mask: mask, autoZWNJ: auto[0], autoZWJ: auto[1], dig: dig, subs: subs})
 			}
 		}
 	}
@@ -295,7 +296,8 @@ type planLookup struct {
 	mask     uint32
 	autoZWNJ bool
 	autoZWJ  bool
-	dig      digest // glyphs the lookup can start at, possibly too many
+	dig      digest   // glyphs the lookup can start at, possibly too many
+	subs     []digest // the same per subtable, for a lookup of several; else nil
 }
 
 type planStage struct {

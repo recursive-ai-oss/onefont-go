@@ -17,7 +17,7 @@ type testFont struct {
 	nHM    int
 
 	// A variable face at one design: normalised coordinates, advances and
-	// contour points at that design (set by the kit test through
+	// contour points at that design (set by the shared-cases test through
 	// InstanceProvider).
 	coords []int16
 	advFn  func(gid uint32) int32
@@ -138,13 +138,13 @@ func (f *testFont) layout(name string, gpos bool) *Table {
 	return t
 }
 
-// kitFont loads a font from the kit checkout named by ONEFONT_KIT, skipping
+// dataFont loads a font from the shared test data named by ONEFONT_TEST_DATA, skipping
 // the test when it is not set.
-func kitFont(tb testing.TB, path string, face int) *testFont {
+func dataFont(tb testing.TB, path string, face int) *testFont {
 	tb.Helper()
-	root := os.Getenv("ONEFONT_KIT")
+	root := os.Getenv("ONEFONT_TEST_DATA")
 	if root == "" {
-		tb.Skip("ONEFONT_KIT not set")
+		tb.Skip("ONEFONT_TEST_DATA not set")
 	}
 	data, err := os.ReadFile(filepath.Join(root, "fonts", path))
 	if err != nil {

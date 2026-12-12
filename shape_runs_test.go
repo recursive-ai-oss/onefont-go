@@ -131,11 +131,11 @@ func TestRegionalIndicatorPairs(t *testing.T) {
 	}
 }
 
-// Origins and the shaped runs of every kit font stay in step with the text.
-func TestOriginsKitScripts(t *testing.T) {
-	dir := os.Getenv("ONEFONT_KIT")
+// Origins and the shaped runs of every shared font stay in step with the text.
+func TestOriginsSharedScripts(t *testing.T) {
+	dir := os.Getenv("ONEFONT_TEST_DATA")
 	if dir == "" {
-		t.Skip("ONEFONT_KIT not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	for _, c := range indicTexts {
 		data, err := os.ReadFile(filepath.Join(dir, "fonts", c.font))
@@ -198,7 +198,7 @@ func FuzzShapeRuns(f *testing.F) {
 // BenchmarkShapeRuns shapes a mixed paragraph as bidi runs, carrying the
 // script along, into a reused Shaper.
 func BenchmarkShapeRuns(b *testing.B) {
-	f := kitFace(b, "NotoSans-Bidi-Subset.ttf")
+	f := dataFace(b, "NotoSans-Bidi-Subset.ttf")
 	text := "Hello \u0627\u0644\u0633\u0644\u0627\u0645 12 world \u0627\u0644\u0639\u0631\u0628\u064a\u0629. "
 	var runs []TextRun
 	para := ""
