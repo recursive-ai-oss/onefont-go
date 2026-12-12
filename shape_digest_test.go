@@ -14,7 +14,7 @@ import (
 // plans that try everything.
 func TestStartDigestsKeepResults(t *testing.T) {
 	paths := []string{"testdata/fonts/LiberationSans-Regular.ttf"}
-	for _, dir := range []string{".kitfonts", os.Getenv("ONEFONT_KIT") + "/fonts"} {
+	for _, dir := range []string{os.Getenv("ONEFONT_TEST_FONTS"), filepath.Join(os.Getenv("ONEFONT_TEST_DATA"), "fonts")} {
 		m, _ := filepath.Glob(filepath.Join(dir, "*.[to]t[fc]"))
 		paths = append(paths, m...)
 		if len(m) > 0 {

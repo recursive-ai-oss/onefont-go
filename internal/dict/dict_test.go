@@ -104,7 +104,7 @@ func TestBoundaries(t *testing.T) {
 		text string
 		want []int
 	}{
-		// Word boundaries as a browser finds them (see the kit's dictionary cases).
+		// Word boundaries as a browser finds them (see the shared dictionary cases).
 		{Thai, "สวัสดีครับผมชื่อสมชาย", []int{6, 10, 12, 16}},
 		{Thai, "เด็กๆไปเล่น", []int{5, 7}},
 		{Lao, "ຕ່າງໆຄົນ", []int{4, 5}},

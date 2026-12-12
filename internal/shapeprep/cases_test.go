@@ -12,7 +12,7 @@ import (
 	"recursiveai.org/go/onefont/internal/ucd"
 )
 
-// The shaping cases of the conformance kit carry the cluster values
+// The shaping cases of the shared test data carry the cluster values
 // HarfBuzz gave for real fonts. Syllable boundaries must show up in them:
 // a glyph stream has a cluster boundary at every syllable start, except
 // where the syllable begins with a combining mark (which joins the cluster
@@ -20,7 +20,7 @@ import (
 // not split clusters inside a syllable, every cluster value must also be a
 // syllable start.
 
-type kitCase struct {
+type dataCase struct {
 	Operation struct {
 		Args struct {
 			Script string `json:"script"`
@@ -65,10 +65,10 @@ func isContinuation(r rune) bool {
 	return r == 0x200D
 }
 
-func TestKitClusters(t *testing.T) {
-	dir := os.Getenv("ONEFONT_KIT_DIR")
+func TestSharedClusters(t *testing.T) {
+	dir := os.Getenv("ONEFONT_TEST_DATA")
 	if dir == "" {
-		t.Skip("ONEFONT_KIT_DIR is not set")
+		t.Skip("ONEFONT_TEST_DATA is not set")
 	}
 	merging := map[string]bool{"Khmr": true, "Mymr": true, "Java": true, "Bali": true, "Tibt": true}
 	an := analysers()
@@ -80,7 +80,7 @@ func TestKitClusters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var c kitCase
+		var c dataCase
 		if json.Unmarshal(data, &c) != nil {
 			continue
 		}

@@ -18,7 +18,7 @@ func (discard) Close()                           {}
 
 func benchFonts(b *testing.B) map[string][]byte {
 	fonts := map[string][]byte{"synthetic-ttf": fonttest.TrueType(), "synthetic-cff": fonttest.CFF()}
-	if dir := os.Getenv("ONEFONT_KIT_DIR"); dir != "" {
+	if dir := os.Getenv("ONEFONT_TEST_DATA"); dir != "" {
 		for name, file := range map[string]string{"noto-ttf": "NotoSans-Subset-Regular.ttf", "noto-cjk-cff": "NotoSansCJK-Subset.otf"} {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", file)); err == nil {
 				fonts[name] = data
@@ -82,7 +82,7 @@ func BenchmarkOutline(b *testing.B) {
 
 func varFonts() map[string][]byte {
 	fonts := map[string][]byte{"synthetic-gvar": fonttest.VariableTrueType(true), "synthetic-cff2": fonttest.CFF2()}
-	if dir := os.Getenv("ONEFONT_KIT_DIR"); dir != "" {
+	if dir := os.Getenv("ONEFONT_TEST_DATA"); dir != "" {
 		for name, file := range map[string]string{"noto-gvar": "NotoSans-Variable-Subset.ttf", "noto-cjk-cff2": "NotoSansCJK-Variable-Subset.otf"} {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", file)); err == nil {
 				fonts[name] = data

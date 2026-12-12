@@ -81,7 +81,7 @@ func (pb *PlanBuilder) SetCoords(coords []int16) { pb.coords = append([]int16(ni
 // the design position of the anchor, which is the unhinted result: the
 // contour point exists so a hinted outline can move the anchor with its
 // grid-fitted point (OpenType, GPOS "Anchor table, format 2"). HarfBuzz,
-// which the kit follows, also uses the design coordinates; set this only
+// which the shared test data follows, also uses the design coordinates; set this only
 // when the glyph points of the exact outline being drawn should win.
 func (pb *PlanBuilder) SetContourPoints(fn ContourPointFunc) { pb.points = fn }
 

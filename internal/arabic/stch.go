@@ -61,7 +61,7 @@ func (s *Shaper) stretch(c *shaping.Context, b *otlayout.Buffer, i, j int) int {
 	k := j - i
 	// The word the mark covers is what follows it, up to a character that
 	// does not join, and only in right-to-left text: HarfBuzz, the reference
-	// the kit follows, treats the mark as covering nothing in left-to-right
+	// the shared test data follows, treats the mark as covering nothing in left-to-right
 	// text.
 	var word int32
 	if b.Dir == otlayout.RTL {

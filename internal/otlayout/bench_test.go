@@ -13,7 +13,7 @@ type benchShaper struct {
 }
 
 func newBenchShaper(tb testing.TB, font, script string) *benchShaper {
-	f := kitFont(tb, font, 0)
+	f := dataFont(tb, font, 0)
 	gdef := ParseGDEF(f.tables["GDEF"])
 	pb := NewPlanBuilder(f.layout("GSUB", false), f.layout("GPOS", true), gdef, ScriptTags(script), nil)
 	pb.AddDefaultFeatures(LTR)

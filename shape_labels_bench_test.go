@@ -3,6 +3,7 @@ package onefont
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func labelFace(b *testing.B, name string) *Face {
 	if name == "Liberation" {
 		path = "testdata/fonts/LiberationSans-Regular.ttf"
 	} else {
-		path = ".kitfonts/" + name
+		path = filepath.Join(os.Getenv("ONEFONT_TEST_FONTS"), name)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

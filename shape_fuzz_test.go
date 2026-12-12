@@ -42,7 +42,7 @@ func addShapeSeeds(f *testing.F) {
 	// Faces with no GPOS table place marks from glyph boxes.
 	f.Add(fonttest.TrueType(), "A\u0323\u0301\u0301\u035c B\u0345\u05b0\u05c1", byte(1))
 	f.Add(fonttest.CFF(), "A\u0323\u0301\u0301\u035d B\u0345", byte(0))
-	if dir := os.Getenv("ONEFONT_KIT"); dir != "" {
+	if dir := os.Getenv("ONEFONT_TEST_DATA"); dir != "" {
 		for _, name := range []string{"NotoSans-Shaping-Subset.ttf", "NotoSansHebrew-Subset-Regular.ttf", "NotoSansCJK-Subset.otf", "NotoSansArabic-Subset-Regular.ttf",
 			"nogpos/NotoSans-Shaping-NoGPOS.ttf", "nogpos/NotoSansHebrew-NoGPOS.ttf", "nogpos/NotoSansArabic-NoGPOS.ttf"} {
 			if data, err := os.ReadFile(filepath.Join(dir, "fonts", name)); err == nil {
@@ -103,12 +103,12 @@ func FuzzShape(f *testing.F) {
 	})
 }
 
-// TestShapeKitFonts shapes assorted text with every kit font and checks the
+// TestShapeSharedFonts shapes assorted text with every shared font and checks the
 // runs are well formed, a cheap sweep of real fonts for panics.
-func TestShapeKitFonts(t *testing.T) {
-	dir := os.Getenv("ONEFONT_KIT")
+func TestShapeSharedFonts(t *testing.T) {
+	dir := os.Getenv("ONEFONT_TEST_DATA")
 	if dir == "" {
-		t.Skip("ONEFONT_KIT not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "fonts", "*.[ot]t[fc]"))
 	texts := []string{

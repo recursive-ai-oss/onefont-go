@@ -80,7 +80,7 @@ func (p *fastPair) check(text string, font Font, opts ...ShapeOption) string {
 }
 
 // fastTestFaces returns Liberation Sans, the synthetic faces and, when the
-// kit is available, every font of the kit.
+// the shared test data is available, every font of it.
 func fastTestFaces(t testing.TB) map[string]*Face {
 	faces := map[string]*Face{"liberation": liberationFace(t)}
 	for name, data := range map[string][]byte{"synthetic-ttf": fonttest.TrueType(), "synthetic-cff": fonttest.CFF()} {
@@ -93,8 +93,8 @@ func fastTestFaces(t testing.TB) map[string]*Face {
 			}
 		}
 	}
-	if kit := os.Getenv("ONEFONT_KIT"); kit != "" {
-		files, _ := filepath.Glob(filepath.Join(kit, "fonts", "*"))
+	if root := os.Getenv("ONEFONT_TEST_DATA"); root != "" {
+		files, _ := filepath.Glob(filepath.Join(root, "fonts", "*"))
 		for _, f := range files {
 			switch filepath.Ext(f) {
 			case ".ttf", ".otf":
@@ -103,7 +103,7 @@ func fastTestFaces(t testing.TB) map[string]*Face {
 			}
 			if data, err := os.ReadFile(f); err == nil {
 				if face, err := Parse(data); err == nil {
-					faces["kit/"+filepath.Base(f)] = face
+					faces["data/"+filepath.Base(f)] = face
 				}
 			}
 		}
@@ -253,10 +253,10 @@ func TestFastPathReusesRun(t *testing.T) {
 	}
 }
 
-func TestFastPathEqualsFullKit(t *testing.T) {
-	root := os.Getenv("ONEFONT_KIT")
+func TestFastPathEqualsFullShared(t *testing.T) {
+	root := os.Getenv("ONEFONT_TEST_DATA")
 	if root == "" {
-		t.Skip("ONEFONT_KIT not set")
+		t.Skip("ONEFONT_TEST_DATA not set")
 	}
 	groups, _ := filepath.Glob(filepath.Join(root, "suites", "shape", "*"))
 	faces := map[string]*Face{}
@@ -270,7 +270,7 @@ func TestFastPathEqualsFullKit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var c kitShapeCase
+			var c dataShapeCase
 			if err := json.Unmarshal(data, &c); err != nil || len(c.Operation.Fonts) == 0 {
 				continue
 			}
@@ -342,7 +342,7 @@ func TestFastPathEqualsFullKit(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d kit cases, %d runs, %d on the fast path", cases, p.runs, p.hits)
+	t.Logf("%d shared cases, %d runs, %d on the fast path", cases, p.runs, p.hits)
 }
 
 // The synthetic font with a ligature and a kern pair shapes on the fast path
