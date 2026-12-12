@@ -266,7 +266,8 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 				}
 			}
 			if !dup {
-				s.lookups = append(s.lookups, planLookup{index: li, mask: mask, autoZWNJ: auto[0], autoZWJ: auto[1], dig: lookupDigest(t, li)})
+				dig, subs := lookupDigests(t, li)
+				s.lookups = append(s.lookups, planLookup{index: li, mask: mask, autoZWNJ: auto[0], autoZWJ: auto[1], dig: dig, subs: subs})
 			}
 		}
 	}
@@ -295,7 +296,8 @@ type planLookup struct {
 	mask     uint32
 	autoZWNJ bool
 	autoZWJ  bool
-	dig      digest // glyphs the lookup can start at, possibly too many
+	dig      digest   // glyphs the lookup can start at, possibly too many
+	subs     []digest // the same per subtable, for a lookup of several; else nil
 }
 
 type planStage struct {

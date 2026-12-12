@@ -26,6 +26,7 @@ type ctx struct {
 	flag, markSet     int
 	mask              uint32
 	dig               *digest
+	subs              []digest // per-subtable digests of the lookup being run, or nil
 	autoZWNJ, autoZWJ bool
 
 	// Variation state (GPOS): normalised coordinates and the contour point
@@ -112,7 +113,7 @@ func (c *ctx) run(pl *planLookup) {
 	if !ok {
 		return
 	}
-	c.mask, c.autoZWNJ, c.autoZWJ, c.dig = pl.mask, pl.autoZWNJ, pl.autoZWJ, &pl.dig
+	c.mask, c.autoZWNJ, c.autoZWJ, c.dig, c.subs = pl.mask, pl.autoZWNJ, pl.autoZWJ, &pl.dig, pl.subs
 	c.flag, c.markSet = l.flag, l.markSet
 	switch {
 	case !c.gsub:
@@ -187,9 +188,18 @@ func (c *ctx) runGPOS(l *lookup) {
 // applySubtables tries the lookup's subtables in order at the current glyph
 // and reports whether one applied.
 func (c *ctx) applySubtables(l *lookup) bool {
+	var gid uint32
+	if c.subs != nil {
+		gid = c.b.ID[c.b.idx]
+	}
 	for k := range l.nsub {
-		typ, st := c.table.subtable(l, k)
 		c.ops--
+		// A subtable that cannot start at this glyph is passed over; the step
+		// is charged as if it had been tried.
+		if c.subs != nil && !c.subs[k].maybe(gid) {
+			continue
+		}
+		typ, st := c.table.subtable(l, k)
 		if typ == 0 {
 			continue
 		}
@@ -216,12 +226,12 @@ func (c *ctx) recurse(li int) {
 	if !ok {
 		return
 	}
-	sf, sm := c.flag, c.markSet
-	c.flag, c.markSet = l.flag, l.markSet
+	sf, sm, ss := c.flag, c.markSet, c.subs
+	c.flag, c.markSet, c.subs = l.flag, l.markSet, nil
 	c.nest++
 	c.applySubtables(&l)
 	c.nest--
-	c.flag, c.markSet = sf, sm
+	c.flag, c.markSet, c.subs = sf, sm, ss
 }
 
 // matchProps applies the lookup flags to one glyph: it reports whether the

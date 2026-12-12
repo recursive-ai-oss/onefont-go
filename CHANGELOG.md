@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Faster shaping of complex-script runs with the same glyphs, clusters, advances and offsets: a lookup of several subtables remembers the glyphs each subtable can start at, so a subtable that cannot touch the glyph is passed over (the work budget is charged as before), and the start-glyph set of a lookup is four times finer, so fewer glyphs are tried in vain. Indicative, 20,000 different labels in a Noto subset: Arabic 4.6 to 4.1 µs, Devanagari 13.5 to 10.1 µs per label; plain Latin text already took the short path and is unchanged.
 - `Shaper.ShapeText` allocates nothing on a warm `Shaper` (it used to allocate about 6 objects per call): the method is small enough to inline, so its iterator and loop body stay on the caller's stack.
 - Faces that shape through `morx` now run each subtable in the order its coverage asks for. In a right-to-left run a subtable sees the glyphs in layout order, the reverse of the text, unless its coverage sets the logical-order bit (0x10000000); the descending bit then turns that order round. Subtables that serve both horizontal and vertical text (bit 0x20000000) apply to horizontal runs.
 - `FallbackChain.ShapeRuns` and `Shaper.ShapeText` keep the run, the pieces and the splitting state in the `Shaper`, so a warm `Shaper` iterating a text over a chain allocates nothing (`ShapeRuns`), and `ShapeRuns` only reads its chain, as `ShapeText` does.

@@ -3,15 +3,24 @@ package otlayout
 // digest is a small set of glyph IDs that may be a superset of the glyphs a
 // lookup can start at. Testing it first lets a pass skip most glyphs without
 // reading the lookup's tables: for most lookups most glyphs are not covered.
-type digest [4]uint64
+type digest [digestWords]uint64
+
+const (
+	digestWords = 16
+	digestMask  = digestWords*64 - 1
+)
 
 const digestFull = ^uint64(0)
 
-func (d *digest) add(gid uint32) { d[(gid&255)>>6] |= 1 << (gid & 63) }
+func (d *digest) add(gid uint32) { d[(gid&digestMask)>>6] |= 1 << (gid & 63) }
 
-func (d *digest) maybe(gid uint32) bool { return d[(gid&255)>>6]>>(gid&63)&1 != 0 }
+func (d *digest) maybe(gid uint32) bool { return d[(gid&digestMask)>>6]>>(gid&63)&1 != 0 }
 
-func (d *digest) setFull() { *d = digest{digestFull, digestFull, digestFull, digestFull} }
+func (d *digest) setFull() {
+	for i := range d {
+		d[i] = digestFull
+	}
+}
 
 // digestWork bounds the glyphs and ranges read while building one digest, so
 // a font with enormous coverage tables cannot make plan building slow.
@@ -41,7 +50,7 @@ func (d *digest) addCoverage(cov []byte, budget *int) {
 			if hi < lo {
 				continue
 			}
-			if *budget -= 1 + hi - lo; *budget < 0 || hi-lo >= 255 {
+			if *budget -= 1 + hi - lo; *budget < 0 || hi-lo >= digestMask {
 				d.setFull()
 				return
 			}
@@ -88,4 +97,41 @@ func lookupDigest(t *Table, li int) digest {
 		d.addCoverage(firstCoverage(typ, t.gpos, st), &budget)
 	}
 	return d
+}
+
+// NoStartDigests makes plans built afterwards try every glyph and every
+// subtable, as a plan without digests would. It exists so tests can compare
+// the two ways of shaping.
+var NoStartDigests bool
+
+// lookupDigests builds the start-glyph digest of lookup li and, for a lookup
+// of several subtables, one digest per subtable, so a pass can pass over a
+// subtable that cannot start at the glyph without reading it.
+func lookupDigests(t *Table, li int) (digest, []digest) {
+	var d digest
+	if NoStartDigests {
+		d.setFull()
+		return d, nil
+	}
+	l, ok := t.lookup(li)
+	if !ok {
+		return d, nil
+	}
+	var subs []digest
+	if l.nsub > 1 {
+		subs = make([]digest, l.nsub)
+	}
+	budget, subBudget := digestWork, digestWork
+	for k := range l.nsub {
+		typ, st := t.subtable(&l, k)
+		if typ == 0 {
+			continue
+		}
+		cov := firstCoverage(typ, t.gpos, st)
+		d.addCoverage(cov, &budget)
+		if subs != nil {
+			subs[k].addCoverage(cov, &subBudget)
+		}
+	}
+	return d, subs
 }
