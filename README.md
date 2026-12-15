@@ -1,5 +1,7 @@
 # onefont for Go
 
+[Website](https://recursiveai.org/onefont/) · [Docs](https://recursiveai.org/onefont/go/docs/) · [Cookbook](https://recursiveai.org/onefont/go/cookbook/)
+
 **Pure-Go font parsing, OpenType text shaping, bidi, line breaking and font fallback, from the standard library alone: no cgo, no `unsafe`, no HarfBuzz.** Give it font bytes and text; get back glyphs, clusters and positions in visual order, ready to draw.
 
 If you shape text in Go today you are choosing between `golang.org/x/image/font/sfnt`, which reads fonts but does not shape, and `go-text/typesetting`. onefont parses 9 to 800 times faster than those, shapes paragraphs 1.0 to 1.9 times faster than go-text on the scripts measured (Latin, Arabic, Devanagari, Thai, CJK, mixed), allocates nothing per call once its buffers are warm, and also gives you Unicode bidi (UAX #9), line and grapheme/word/sentence breaking (UAX #14, #29) and per-cluster fallback in one package ([numbers and method](docs/performance.md)). Complex scripts have their own shapers (Arabic, Indic, Khmer, Myanmar, Tibetan, USE, Thai and Lao, Hangul), variable fonts and colour glyph data are read, and hostile fonts return errors instead of panics ([limits](docs/limits.md)).
