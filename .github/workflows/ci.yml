@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         go: ['1.24', '1.25', '1.26']
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -86,3 +86,69 @@ jobs:
         run: |
           go vet ./...
           go run ./ucdgen -check -cache "$RUNNER_TEMP/ucd"
+
+  # One macOS job runs the Go releases one after another, each in its own steps: few macOS jobs run at once.
+  test-macos:
+    name: go 1.24 to 1.26 (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: fetch the Unicode conformance files
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/unicode-conformance"
+          mkdir -p "$d"
+          base=https://www.unicode.org/Public/17.0.0/ucd
+          sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi; }
+          while read -r want path; do
+            f="$d/$(basename "$path")"
+            curl -fsSL --retry 3 -o "$f" "$base/$path"
+            [ "$(sum "$f")" = "$want" ] || { echo "sha256 mismatch: $path"; exit 1; }
+          done <<'LIST'
+          888bdfc8090652272d1f859cdb00ae659e2dc6c26740be61ef1d03998a687620 BidiTest.txt
+          a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488 BidiCharacterTest.txt
+          e2d134d2c52919bace503ebb6a551c1855fe1a1faec18478c78fff254a1793ec auxiliary/GraphemeBreakTest.txt
+          e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752 auxiliary/LineBreakTest.txt
+          12cb47d028ded0c1cb8a28558f95479cbcd24559c46977015c82f3b50a1cc6e4 auxiliary/SentenceBreakTest.txt
+          1de23a75f37904abc7d206239ee8d34f8fdf0fb4ab32a7174dfbabbde25419b2 auxiliary/WordBreakTest.txt
+          LIST
+          echo "ONEFONT_CONFORMANCE_DIR=$d" >> "$GITHUB_ENV"
+      - name: set up Go 1.24
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.24'
+          check-latest: true
+      - name: vet (Go 1.24)
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (Go 1.24)
+        if: ${{ !cancelled() }}
+        run: go test -race ./...
+      - name: set up Go 1.25
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.25'
+          check-latest: true
+      - name: vet (Go 1.25)
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (Go 1.25)
+        if: ${{ !cancelled() }}
+        run: go test -race ./...
+      - name: set up Go 1.26
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+          check-latest: true
+      - name: vet (Go 1.26)
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (Go 1.26)
+        if: ${{ !cancelled() }}
+        run: go test -race ./...
