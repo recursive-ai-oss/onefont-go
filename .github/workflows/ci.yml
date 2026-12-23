@@ -1,10 +1,10 @@
 name: ci
 
 # Every supported Go release on Linux, Windows and macOS: for main, ci-check/** and release/** branches, pull
-# requests to main, manual runs and once a week. A push to any other branch runs one quick Linux job.
+# requests to main, manual runs and once a week. Other branches run quick.yml.
 on:
   push:
-    branches: ['**']
+    branches: [main, 'ci-check/**', 'release/**']
     paths-ignore: ['README.md', 'docs/**']
   pull_request:
     branches: [main]
@@ -29,52 +29,8 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  quick:
-    name: quick (linux)
-    if: ${{ !(github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci-check/') || startsWith(github.ref, 'refs/heads/release/')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: stable
-      - name: fetch the Unicode conformance files
-        run: |
-          set -eu
-          d="$RUNNER_TEMP/unicode-conformance"
-          mkdir -p "$d"
-          base=https://www.unicode.org/Public/17.0.0/ucd
-          sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-          while read -r want path; do
-            f="$d/$(basename "$path")"
-            curl -fsSL --retry 3 -o "$f" "$base/$path"
-            [ "$(sum "$f")" = "$want" ] || { echo "sha256 mismatch: $path"; exit 1; }
-          done <<'LIST'
-          888bdfc8090652272d1f859cdb00ae659e2dc6c26740be61ef1d03998a687620 BidiTest.txt
-          a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488 BidiCharacterTest.txt
-          e2d134d2c52919bace503ebb6a551c1855fe1a1faec18478c78fff254a1793ec auxiliary/GraphemeBreakTest.txt
-          e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752 auxiliary/LineBreakTest.txt
-          12cb47d028ded0c1cb8a28558f95479cbcd24559c46977015c82f3b50a1cc6e4 auxiliary/SentenceBreakTest.txt
-          1de23a75f37904abc7d206239ee8d34f8fdf0fb4ab32a7174dfbabbde25419b2 auxiliary/WordBreakTest.txt
-          LIST
-          echo "ONEFONT_CONFORMANCE_DIR=$d" >> "$GITHUB_ENV"
-      - name: gofmt
-        run: |
-          out=$(gofmt -l .)
-          if [ -n "$out" ]; then echo "gofmt differs:"; echo "$out"; exit 1; fi
-      - name: purity (no unsafe, cgo, os/exec or net/http in library code; no requires)
-        run: |
-          if git grep -nE '"unsafe"|import "C"|"os/exec"|"net/http"' -- '*.go' ':!bench' ':!tools' ':!*_test.go'; then exit 1; fi
-          if grep -q '^require' go.mod; then echo "go.mod must not require modules"; exit 1; fi
-      - name: vet
-        run: go vet ./...
-      - name: test
-        run: go test -race ./...
-
   test:
     name: go ${{ matrix.go }} (${{ matrix.os }})
-    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci-check/') || startsWith(github.ref, 'refs/heads/release/') }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,7 +52,7 @@ jobs:
           d="$RUNNER_TEMP/unicode-conformance"
           mkdir -p "$d"
           base=https://www.unicode.org/Public/17.0.0/ucd
-          sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+          sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi; }
           while read -r want path; do
             f="$d/$(basename "$path")"
             curl -fsSL --retry 3 -o "$f" "$base/$path"
