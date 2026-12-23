@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"iter"
+	"slices"
 
 	"recursiveai.org/go/onefont/internal/segment"
 )
@@ -83,10 +84,15 @@ func (s *Segmenter) AppendSentenceBreaks(dst []int, text string) []int {
 // only when the text ends with a hard line break (LF, CR, CRLF, NEL, form
 // feed, vertical tab or a line or paragraph separator). A break is Mandatory
 // when the line must end there. Empty text has none.
+//
+// With a reused Segmenter and a dst that has room, a call allocates nothing
+// once the Segmenter's buffers have grown; a dst without room, such as nil,
+// grows once to fit the whole text.
 func (s *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
 	if len(text) < segment.MaxText && !s.noASCII && isASCII(text) {
 		// ASCII text needs no decoding, no byte offsets and no dictionary.
 		s.lines = s.s.LinesASCII(s.lines[:0], text)
+		dst = slices.Grow(dst, len(s.lines))
 		for _, b := range s.lines {
 			dst = append(dst, LineBreak{Pos: b.Pos, Mandatory: b.Mandatory})
 		}
@@ -95,6 +101,7 @@ func (s *Segmenter) AppendLineBreaks(dst []LineBreak, text string) []LineBreak {
 	runes, offs := s.s.Decode(text)
 	s.s.Dictionary = !s.NoDictionary
 	s.lines = s.s.Lines(s.lines[:0], runes)
+	dst = slices.Grow(dst, len(s.lines))
 	for _, b := range s.lines {
 		dst = append(dst, LineBreak{Pos: offs[b.Pos], Mandatory: b.Mandatory})
 	}
