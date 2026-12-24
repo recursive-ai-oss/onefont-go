@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"iter"
+	"slices"
 	"sort"
 
 	"recursiveai.org/go/onefont/internal/bidi"
@@ -173,8 +174,12 @@ func (b *Bidi) VisualOrder(dst []int, start, end int) []int {
 }
 
 // BidiRun is a run of characters of one level that are contiguous in the
-// text: the byte range [Start, End) at Level. The range may contain
-// characters that rule X9 removes.
+// text: the byte range [Start, End) at Level.
+//
+// A character that rule X9 removes (a joiner, a soft hyphen, a tag
+// character, an embedding or override control) is in a run like any other:
+// it counts at the level of the character before it, or at the paragraph
+// level when there is none (UAX #9 section 5.2).
 type BidiRun struct {
 	Start, End int
 	Level      BidiLevel
@@ -184,51 +189,74 @@ type BidiRun struct {
 func (r BidiRun) RTL() bool { return r.Level.RTL() }
 
 // Runs yields the runs of the line text[start:end] in visual order, left to
-// right. Each run lies at one level, and its characters are contiguous in the
-// text (apart from removed characters); a right-to-left run is displayed
-// backwards. The bounds are as for [Bidi.LineLevels]. The Bidi is used while
-// the iteration runs.
+// right. Each run lies at one level, and together the runs cover every byte
+// of the line once; a right-to-left run is displayed backwards. The bounds
+// are as for [Bidi.LineLevels]. The Bidi is used while the iteration runs.
 func (b *Bidi) Runs(start, end int) iter.Seq[BidiRun] {
 	return func(yield func(BidiRun) bool) {
-		start, end := b.runeAt(start), b.runeAt(end)
-		b.rlv = b.lineLevels(b.rlv, start, end)
-		b.ord = b.r.VisualOrder(b.ord, start, end)
-		if len(b.ord) == 0 {
+		lo, hi := b.runeAt(start), b.runeAt(end)
+		if lo >= hi {
 			return
 		}
-		start = max(0, min(start, len(b.runes)))
-		level := func(i int) BidiLevel { return b.rlv[i-start] }
-		// contiguous reports whether only removed characters lie strictly
-		// between logical indices a < b.
-		contiguous := func(a, c int) bool {
-			for k := a + 1; k < c; k++ {
-				if level(k) != BidiRemoved {
-					return false
+		b.rlv = b.lineLevels(b.rlv, lo, hi)
+
+		// Give removed characters their levels, and note where each run of
+		// one level starts.
+		paras := b.r.Paragraphs()
+		pi := sort.Search(len(paras), func(i int) bool { return paras[i].End > lo })
+		var prev BidiLevel
+		b.ord = b.ord[:0]
+		for i := range b.rlv {
+			if k := lo + i; i == 0 || k == paras[pi].End {
+				if k == paras[pi].End {
+					pi++
 				}
+				prev = BidiLevel(paras[pi].Level)
 			}
-			return true
+			if b.rlv[i] == BidiRemoved {
+				b.rlv[i] = prev
+			}
+			prev = b.rlv[i]
+			if i == 0 || b.rlv[i] != b.rlv[i-1] {
+				b.ord = append(b.ord, i)
+			}
 		}
-		first := 0
-		for i := 1; i <= len(b.ord); i++ {
-			if i < len(b.ord) {
-				prev, cur := b.ord[i-1], b.ord[i]
-				if level(cur) == level(prev) {
-					if prev < cur && contiguous(prev, cur) && !(level(cur)&1 == 1) {
-						continue
-					}
-					if prev > cur && contiguous(cur, prev) && level(cur)&1 == 1 {
-						continue
-					}
+
+		// Rule L2 over whole runs: after the starts in b.ord come the run
+		// numbers, which are put into visual order.
+		n := len(b.ord)
+		var top, lowOdd BidiLevel = 0, BidiRemoved
+		for k := range n {
+			l := b.rlv[b.ord[k]]
+			top = max(top, l)
+			if l&1 == 1 {
+				lowOdd = min(lowOdd, l)
+			}
+			b.ord = append(b.ord, k)
+		}
+		order := b.ord[n:]
+		level := func(k int) BidiLevel { return b.rlv[b.ord[k]] }
+		for l := top; l >= lowOdd; l-- {
+			for i := 0; i < n; i++ {
+				j := i
+				for j < n && level(order[j]) >= l {
+					j++
+				}
+				if j > i {
+					slices.Reverse(order[i:j])
+					i = j
 				}
 			}
-			lo, hi := b.ord[first], b.ord[first]
-			for _, k := range b.ord[first:i] {
-				lo, hi = min(lo, k), max(hi, k)
+		}
+
+		for _, k := range order {
+			first, next := b.ord[k], len(b.rlv)
+			if k+1 < n {
+				next = b.ord[k+1]
 			}
-			if !yield(BidiRun{b.byteAt(lo), b.byteAt(hi + 1), level(b.ord[first])}) {
+			if !yield(BidiRun{b.byteAt(lo + first), b.byteAt(lo + next), b.rlv[first]}) {
 				return
 			}
-			first = i
 		}
 	}
 }
