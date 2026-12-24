@@ -1,6 +1,9 @@
 package onefont
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Type 2 charstring limits (Adobe TN #5177, Appendix B): the argument stack
 // holds 48 numbers and subroutines nest 10 deep. The stack allows twice the
@@ -559,16 +562,21 @@ func (c *charstring) arith(op int) error {
 			return c.fail("roll outside the stack")
 		}
 		if n > 0 {
+			// Each value moved counts against the operator limit: a roll of the
+			// whole stack is as dear as that many operators.
+			c.steps += n - 1
+			if c.steps > csStepsMax {
+				return c.fail("too many operators")
+			}
 			j %= n
 			if j < 0 {
 				j += n
 			}
-			var tmp [csStackMax]float64
+			// A rotation by j, in place.
 			seg := st[c.sp-n : c.sp]
-			for i := range seg {
-				tmp[(i+j)%n] = seg[i]
-			}
-			copy(seg, tmp[:n])
+			slices.Reverse(seg)
+			slices.Reverse(seg[:j])
+			slices.Reverse(seg[j:])
 		}
 	case 20: // put
 		if err := need(2); err != nil {

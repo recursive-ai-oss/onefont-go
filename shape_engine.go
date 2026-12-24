@@ -118,7 +118,7 @@ func (s *Shaper) Shape(dst *Run, text string, font Font, opts ...ShapeOption) er
 	for _, o := range opts {
 		o(&s.params)
 	}
-	s.buf.Pool = nil // one run has its own budgets
+	s.buf.Pool, s.buf.Wide = nil, 0 // one run has its own budgets
 	return s.shapeWithParams(dst, text, font)
 }
 

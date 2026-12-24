@@ -539,6 +539,8 @@ func TestLongLigatureSetLeavesThePlainPath(t *testing.T) {
 }
 
 func TestGlyphBoundsKeepNoOutline(t *testing.T) {
+	// Keeping the outlines allocates near 800 MB. The bound leaves room for
+	// the race detector, which drops pooled buffers.
 	f, err := Parse(sharedGlyphFont(60000, 100, 1))
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +551,7 @@ func TestGlyphBoundsKeepNoOutline(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-	}); mb > 30 {
+	}); mb > 200 {
 		t.Errorf("%d MB to measure 100 glyphs of 60,000 points", mb)
 	}
 }
@@ -623,6 +625,52 @@ func TestEndlessSyllableIsNotReordered(t *testing.T) {
 		moved := run.Glyphs[len(run.Glyphs)-1] == 1
 		if moved != (n == 1) {
 			t.Errorf("%d half consonants: reordered %v", n, moved)
+		}
+	}
+}
+
+// A roll counts as many operators as values it moves, so a charstring of rolls
+// of the whole stack stops at the operator limit.
+func TestRollCountsTheValuesItMoves(t *testing.T) {
+	font := func(rolls int) *Face {
+		sub := []byte{}
+		for range 40 {
+			sub = append(sub, ft.CharString(0)...)
+		}
+		for range rolls {
+			sub = append(sub, ft.CharString(40, 1, []byte{12, 30})...)
+		}
+		for range 40 {
+			sub = append(sub, 12, 18) // drop
+		}
+		f, err := Parse(ft.CustomCFF([][]byte{nil, append(sub, ft.CharString(ft.OpEndchar)...)}, nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if _, err := font(1000).GlyphPath(1); err != nil {
+		t.Errorf("1,000 rolls of 40 values: %v", err)
+	}
+	// 30,000 tokens, but 400,000 values moved.
+	if _, err := font(10000).GlyphPath(1); !errors.Is(err, ErrInvalidFont) {
+		t.Errorf("10,000 rolls of 40 values: %v, want the operator limit", err)
+	}
+}
+
+func TestRollRotates(t *testing.T) {
+	for j, want := range map[int][2]float32{1: {14, 21}, -1: {12, 23}} {
+		cs := ft.CharString(10, 20, ft.OpRmoveto, 1, 2, 3, 4, 4, j, []byte{12, 30}, []byte{5}, ft.OpEndchar)
+		f, err := Parse(ft.CustomCFF([][]byte{nil, cs}, nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := f.GlyphPath(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Segments[1].Pts[0]; got.X != want[0] || got.Y != want[1] {
+			t.Errorf("roll by %d: line to %v, want %v", j, got, want)
 		}
 	}
 }

@@ -4,6 +4,7 @@ package otlayout
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 )
 
@@ -128,7 +129,7 @@ func TestVariationDeltaCosts(t *testing.T) {
 		store = append(store, w16(i)...)
 	}
 	store = append(store, make([]byte, regions)...)
-	c := ctx{gdef: ParseGDEF(append(gdef, store...)), coords: []int16{0x4000}, varOn: true, ops: 1000}
+	c := ctx{b: &Buffer{}, gdef: ParseGDEF(append(gdef, store...)), coords: []int16{0x4000}, varOn: true, ops: 1000}
 	if c.gdef.VarStore() == nil {
 		t.Fatal("no variation store")
 	}
@@ -175,19 +176,65 @@ func TestPlanSubtables(t *testing.T) {
 	}
 }
 
-// One table does no more than maxTableWork in a call, however much a run of
-// that length would be granted.
+// One table does no more in a call than 2^28 units of work, or 384 for each
+// glyph of a long text, however much the runs would be granted.
 func TestTableWorkPerCall(t *testing.T) {
-	const long = 1 << 24 // glyphs of a run that asks for more than the cap
-	b := &Buffer{}
-	if got := b.grant(poolGSUB, long, 64, 0, long*64); got != maxTableWork {
-		t.Errorf("a run alone is granted %d, want %d", got, maxTableWork)
+	const own = math.MaxInt32 // more than any cap below
+	for _, c := range []struct{ glyphs, want int }{
+		{1000, 1 << 28},
+		{1 << 20, 384 << 20},
+	} {
+		b := &Buffer{}
+		if got := b.grant(poolGSUB, c.glyphs, 1<<20, 0, own); got != c.want {
+			t.Errorf("a run of %d glyphs is granted %d, want %d", c.glyphs, got, c.want)
+		}
+		b.Pool = &Pool{}
+		b.Pool.AddRun(c.glyphs)
+		got := b.grant(poolGSUB, c.glyphs, 1<<20, 0, own)
+		b.spend(poolGSUB, got, 10)
+		if next := b.grant(poolGSUB, 0, 1<<20, 0, own); got != c.want || next != 10 {
+			t.Errorf("%d glyphs: granted %d and then %d, want %d and then 10", c.glyphs, got, next, c.want)
+		}
 	}
-	b.Pool = &Pool{}
-	got := b.grant(poolGSUB, long, 64, 0, long*64)
-	b.spend(poolGSUB, got, 10)
-	if next := b.grant(poolGSUB, long, 64, 0, long*64); got != maxTableWork || next != 10 {
-		t.Errorf("granted %d and then %d, want %d and then 10", got, next, maxTableWork)
+}
+
+// One call may add seven glyphs a character and 256, at most 2^20 or twice the
+// length of the text.
+func TestCallGrowth(t *testing.T) {
+	for n, want := range map[int]int{1: 263, 1000: 7256, 1 << 19: 1 << 20, 1 << 21: 1 << 22} {
+		if got := callGrowth(n); got != want {
+			t.Errorf("callGrowth(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
+
+// A large mark filtering set is looked up in a bitmap that answers as the
+// search of the set does.
+func TestLargeMarkSetBits(t *testing.T) {
+	// GDEF 1.2 with two sets sharing one coverage of every third glyph, and
+	// a third of one glyph.
+	const n = 2000
+	sets := w16(1, 3, 0, 16, 0, 16, 0, 16+4+2*n)
+	cov := w16(1, n)
+	for i := range n {
+		cov = append(cov, w16(3*i)...)
+	}
+	data := append(w16(1, 2, 0, 0, 0, 0, 14), sets...)
+	g := ParseGDEF(append(append(data, cov...), w16(1, 1, 5)...))
+	b := g.markBits(0)
+	if b == nil || g.markBits(1) != b || len(g.bits) != 1 {
+		t.Fatal("sets of one coverage do not share their bits")
+	}
+	if g.markBits(2) != nil || g.markBits(3) != nil {
+		t.Error("bits for a small set or a missing one")
+	}
+	for gid := range uint32(3*n + 100) {
+		if b.has(gid) != g.InMarkSet(0, gid) || b.has(gid) != (gid%3 == 0 && gid < 3*n) {
+			t.Fatalf("glyph %d: %v", gid, b.has(gid))
+		}
+	}
+	if b.has(1 << 16) {
+		t.Error("a glyph past 65535")
 	}
 }
 
@@ -234,5 +281,52 @@ func TestPlanIndices(t *testing.T) {
 	}
 	if len(planned) != 1 || planned[0] != 0 {
 		t.Errorf("lookups planned %v, want only the first", planned)
+	}
+}
+
+// Rows of many regions are summed up to a bound per call, shared by its runs.
+func TestLongRowSums(t *testing.T) {
+	for _, pool := range []*Pool{nil, {}} {
+		b := &Buffer{Pool: pool}
+		summed := 0
+		for range 2000 {
+			if b.sumRow(65535) {
+				summed++
+			}
+			b.Reset() // the next run
+		}
+		if want := maxWideRegions / 65535; summed != want {
+			t.Errorf("pool %v: %d rows summed, want %d", pool != nil, summed, want)
+		}
+		if !b.sumRow(longRow) {
+			t.Errorf("pool %v: a short row was refused", pool != nil)
+		}
+	}
+}
+
+// A delta whose row is past the bound is left out.
+func TestDeviceDeltaStopsAtLongRowBound(t *testing.T) {
+	const regions = 100
+	gdef := w16(1, 3, 0, 0, 0, 0, 0, 0, 18)
+	store := w16(1, 0, 12, 1, 0, 16+6*regions)
+	store = append(store, w16(1, regions)...)
+	for range regions {
+		store = append(store, w16(0, 0x4000, 0x4000)...)
+	}
+	store = append(store, w16(1, 0, regions)...)
+	for i := range regions {
+		store = append(store, w16(i)...)
+	}
+	deltas := make([]byte, regions)
+	deltas[0] = 7
+	store = append(store, deltas...)
+	c := ctx{b: &Buffer{}, gdef: ParseGDEF(append(gdef, store...)), coords: []int16{0x4000}, varOn: true, ops: 1000}
+	dev := w16(0, 0, 0x8000)
+	if got := c.deviceDelta(dev); got != 7 {
+		t.Fatalf("delta %d, want 7", got)
+	}
+	c.b.Wide = maxWideRegions
+	if got := c.deviceDelta(dev); got != 0 {
+		t.Errorf("delta %d past the bound, want 0", got)
 	}
 }

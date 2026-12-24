@@ -126,6 +126,9 @@ type Buffer struct {
 
 	// Pool, when set, is the budget of the whole call this run is part of.
 	Pool *Pool
+	// Wide counts the variation regions summed for long rows by the run, when
+	// there is no Pool to count them for the call. The caller clears it.
+	Wide int
 
 	out     Glyphs
 	haveOut bool // lookup output is being built in out; otherwise edits are in place

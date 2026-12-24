@@ -27,6 +27,7 @@ type ctx struct {
 	reverse bool // running a reverse chaining pass
 
 	flag, markSet     int
+	markBits          *glyphBits // of the mark set, when it is a large one
 	mask              uint32
 	dig               *digest
 	subs              []digest // per-subtable digests of the lookup being run, or nil
@@ -141,6 +142,7 @@ func (c *ctx) run(pl *planLookup) {
 	}
 	c.mask, c.autoZWNJ, c.autoZWJ, c.dig, c.subs = pl.mask, pl.autoZWNJ, pl.autoZWJ, &pl.dig, pl.subs
 	c.flag, c.markSet = l.flag, l.markSet
+	c.markBits = c.setBits()
 	switch {
 	case !c.gsub:
 		c.runGPOS(&l)
@@ -256,12 +258,21 @@ func (c *ctx) recurse(li int) {
 	if !ok {
 		return
 	}
-	sf, sm, ss := c.flag, c.markSet, c.subs
+	sf, sm, sb, ss := c.flag, c.markSet, c.markBits, c.subs
 	c.flag, c.markSet, c.subs = l.flag, l.markSet, nil
+	c.markBits = c.setBits()
 	c.nest++
 	c.applySubtables(&l)
 	c.nest--
-	c.flag, c.markSet, c.subs = sf, sm, ss
+	c.flag, c.markSet, c.markBits, c.subs = sf, sm, sb, ss
+}
+
+// setBits is the markBits of the lookup whose flags are set.
+func (c *ctx) setBits() *glyphBits {
+	if c.flag&lookupFlagUseMarkSet == 0 || c.gdef == nil {
+		return nil
+	}
+	return c.gdef.markBits(c.markSet)
 }
 
 // matchProps applies the lookup flags to one glyph: it reports whether the
@@ -276,6 +287,9 @@ func (c *ctx) matchProps(p uint32, gid uint32) bool {
 		// attachment type, the marks of that type) as if the set flag were
 		// clear.
 		if c.flag&lookupFlagUseMarkSet != 0 && c.gdef != nil {
+			if c.markBits != nil {
+				return c.markBits.has(gid)
+			}
 			return c.gdef.InMarkSet(c.markSet, gid)
 		}
 		if m := uint32(c.flag >> 8); m != 0 {

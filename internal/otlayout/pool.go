@@ -1,5 +1,7 @@
 package otlayout
 
+import "math"
+
 // A Pool is the budget of one call that shapes a text as many runs. Each run
 // keeps the budgets it would have alone, and draws them from the pool, which
 // gets the fixed part once and then what each run's glyphs add. So a text cut
@@ -12,6 +14,7 @@ type Pool struct {
 	glyphs  int    // glyphs of the runs so far, as they entered substitution
 	grown   int    // glyphs substitutions have added to them
 	used    [3]int // work each pass has done
+	wide    int    // variation regions summed for long rows
 }
 
 const (
@@ -20,14 +23,45 @@ const (
 	poolMorx
 )
 
-// maxTableWork is the most one table does in one call, however long the text:
-// the glyphs its lookups walk over and the rest of what is charged.
-const maxTableWork = 1 << 28
+// What one table does in one call, the glyphs its lookups walk over and the
+// rest of what is charged, is at most maxTableWork, or tableWorkPerGlyph for
+// each glyph of a long text: a Nastaliq face honestly needs about 200.
+const (
+	maxTableWork      = 1 << 28
+	tableWorkPerGlyph = 384
+)
+
+func tableWork(n int) int {
+	return max(maxTableWork, min(n, math.MaxInt32/tableWorkPerGlyph)*tableWorkPerGlyph)
+}
+
+// A variation row of more than longRow regions is a long one. One call sums
+// no more than maxWideRegions regions of long rows: further ones give no delta.
+const (
+	longRow        = 64
+	maxWideRegions = 1 << 26
+)
+
+// sumRow counts a row of n regions and reports whether it may be summed.
+func (b *Buffer) sumRow(n int) bool {
+	if n <= longRow {
+		return true
+	}
+	sum := &b.Wide
+	if b.Pool != nil {
+		sum = &b.Pool.wide
+	}
+	if *sum > maxWideRegions-n {
+		return false
+	}
+	*sum += n
+	return true
+}
 
 // callGrowth is how many glyphs one call of n glyphs may add, over all its
-// runs: seven for each and 256, and at most 2^20 or the length itself.
+// runs: seven for each and 256, and at most 2^20 or twice the length.
 func callGrowth(n int) int {
-	return min(7*n+256, max(maxExtra, n))
+	return min(7*n+256, max(maxExtra, 2*n))
 }
 
 // AddRun records that a run of n glyphs is about to be substituted.
@@ -38,14 +72,14 @@ func (p *Pool) AddRun(n int) { p.glyphs += n }
 func (b *Buffer) grant(pass, n, perGlyph, floor, own int) int {
 	p := b.Pool
 	if p == nil {
-		return min(own, maxTableWork)
+		return min(own, tableWork(n))
 	}
 	if !p.floored[pass] {
 		p.floored[pass] = true
 		p.work[pass] += floor
 	}
 	p.work[pass] += n * perGlyph
-	return min(own, max(p.work[pass], 0), maxTableWork-p.used[pass])
+	return min(own, max(p.work[pass], 0), max(tableWork(p.glyphs)-p.used[pass], 0))
 }
 
 // spend takes what a pass used of its grant out of the pool.

@@ -1,6 +1,10 @@
 package otlayout
 
-import "recursiveai.org/go/onefont/internal/varstore"
+import (
+	"sync"
+
+	"recursiveai.org/go/onefont/internal/varstore"
+)
 
 // GDEF is a parsed Glyph Definition table header. A nil *GDEF is valid and
 // means the font has none.
@@ -10,6 +14,11 @@ type GDEF struct {
 	markAttach   []byte
 	markSets     []byte          // MarkGlyphSetsTable
 	varStore     *varstore.Store // GDEF 1.3 item variation store, or nil
+
+	// The large mark filtering sets, by the offset of their coverage, filled
+	// as lookups first ask for them.
+	mu   sync.Mutex
+	bits map[int]*glyphBits
 }
 
 // ParseGDEF reads the GDEF header. It returns nil for a table too short to
@@ -73,17 +82,63 @@ func (g *GDEF) MarkAttachClass(gid uint32) int {
 
 // InMarkSet reports whether gid is in mark glyph set number set.
 func (g *GDEF) InMarkSet(set int, gid uint32) bool {
+	_, cov := g.markCoverage(set)
+	return cov != nil && coverageIndex(cov, gid) >= 0
+}
+
+// markCoverage returns the coverage table of mark glyph set number set and its
+// offset, or a nil table.
+func (g *GDEF) markCoverage(set int) (int, []byte) {
 	if g == nil || g.markSets == nil {
-		return false
+		return 0, nil
 	}
 	if u16(g.markSets, 0) != 1 || set < 0 || set >= u16(g.markSets, 2) {
-		return false
+		return 0, nil
 	}
 	o := u32(g.markSets, 4+4*set)
 	if o == 0 {
-		return false
+		return 0, nil
 	}
-	return coverageIndex(sub(g.markSets, o), gid) >= 0
+	return o, sub(g.markSets, o)
+}
+
+// A set of thousands of glyphs or ranges is searched at every mark of every
+// lookup that filters by it, so it is kept as one bit per glyph. Honest sets
+// are smaller than largeMarkSet and are searched where they are.
+const (
+	largeMarkSet = 1024
+	maxMarkBits  = 64 // sets kept per face, 8 KiB each
+)
+
+type glyphBits [1 << 16 / 64]uint64
+
+func (b *glyphBits) has(gid uint32) bool {
+	return gid < 1<<16 && b[gid>>6]&(1<<(gid&63)) != 0
+}
+
+// markBits returns the bits of a large mark glyph set, or nil for a set to
+// search with InMarkSet. It is safe for concurrent use.
+func (g *GDEF) markBits(set int) *glyphBits {
+	o, cov := g.markCoverage(set)
+	if len(cov) < 4 || u16(cov, 2) < largeMarkSet {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b := g.bits[o]
+	if b == nil && len(g.bits) < maxMarkBits {
+		b = new(glyphBits)
+		for gid := range uint32(1 << 16) {
+			if coverageIndex(cov, gid) >= 0 {
+				b[gid>>6] |= 1 << (gid & 63)
+			}
+		}
+		if g.bits == nil {
+			g.bits = map[int]*glyphBits{}
+		}
+		g.bits[o] = b
+	}
+	return b
 }
 
 // Glyph property bits kept per glyph in Buffer.Props. The low class bits use
