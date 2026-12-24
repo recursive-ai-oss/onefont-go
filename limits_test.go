@@ -2,6 +2,7 @@ package onefont
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -188,5 +189,32 @@ func TestConcurrentInstances(t *testing.T) {
 	}
 	for range 8 {
 		<-done
+	}
+}
+
+// A sequence the cmap lists is shaped as one glyph: its selector is used up,
+// whether the mapping is the default one or not.
+func TestShapeUsesUpVariationSelectors(t *testing.T) {
+	// One selector U+FE00 with a default range 0x41..0x42 and a non-default mapping 0x43 -> glyph 9.
+	rec := 10 + 11
+	def := rec
+	nondef := def + 4 + 4
+	uvs := be(w16(14), w32(nondef+4+5), w32(1), []int{3, 0xFE00}, w32(def), w32(nondef),
+		w32(1), []int{3, 0x41}, []int{1, 1},
+		w32(1), []int{3, 0x43}, w16(9))
+	base := fonttest.Raw.Cmap4(map[int]int{0x20: 5, 0x41: 1, 0x42: 2, 0x43: 3})
+	f := mustParse(t, fonttest.Custom([][]byte{nil, nil, nil, nil, nil, nil, nil, nil, nil, nil},
+		fonttest.CmapSub{Plat: 3, Enc: 1, Data: base}, fonttest.CmapSub{Plat: 0, Enc: 5, Data: uvs}))
+	for _, c := range []struct {
+		text string
+		want []GlyphID
+	}{
+		{"A\ufe00B", []GlyphID{1, 2}},
+		{"C\ufe00B", []GlyphID{9, 2}},
+	} {
+		run, err := Shape(c.text, f)
+		if err != nil || !slices.Equal(run.Glyphs, c.want) {
+			t.Errorf("%q: glyphs %v, want %v (%v)", c.text, run.Glyphs, c.want, err)
+		}
 	}
 }

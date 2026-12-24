@@ -18,6 +18,7 @@ follows [Semantic Versioning](https://semver.org/).
 - **Name records, named instances, variable colour graphs and WOFF table directories** that multiplied a small file into gigabytes of strings or seconds of work.
 
 - **Text in Apple's fonts is shaped as macOS shapes it.** With Thonburi, Thai vowels and tone marks now combine with their consonants instead of coming out as separate glyphs drawn with dotted circles, and ligatures such as "fi" form in many of Apple's Latin fonts. The cause: a `morx` ligature whose final action is marked only "last" was never stored. 1.2.0, which did not read `morx`, shaped this text wrong too.
+- A variation sequence the font's `cmap` lists (an emoji keycap, say) is shaped as one glyph: the selector no longer stays behind as an invisible glyph.
 - A `morx` lookup that gives glyph 0 now leaves the glyph as it is.
 - `ShapeText` and `Bidi.Runs` no longer drop the characters that the bidirectional algorithm removes (joiners, soft hyphens, tag characters, embedding controls) at the end or start of a run or of the text: a flag made of tag characters, such as England's, at the very end of a text was drawn as a plain black flag. The runs now cover every byte, each removed character at the level of the character before it, or the paragraph level when there is none (UAX #9 section 5.2).
 

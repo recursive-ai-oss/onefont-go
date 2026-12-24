@@ -508,9 +508,12 @@ func (s *Shaper) mapGlyphs(rtl bool, guessClasses bool) {
 			}
 		}
 		g := s.glyph(look)
+		// A sequence the cmap knows is one glyph: the selector is used up and
+		// leaves none, not even a hidden one.
+		used := false
 		if i+1 < len(rs) && isVariationSelector(rs[i+1]) {
 			if vg, ok := s.face.GlyphIndexVariation(r, rs[i+1]); ok {
-				g = uint32(vg)
+				g, used = uint32(vg), true
 			}
 		}
 		b.Add(r, g, s.cluster[s.text.Src[i]])
@@ -539,6 +542,9 @@ func (s *Shaper) mapGlyphs(rtl bool, guessClasses bool) {
 			p |= otlayout.PropBase
 		}
 		b.Props[len(b.Props)-1] = p
+		if used {
+			i++
+		}
 	}
 }
 
