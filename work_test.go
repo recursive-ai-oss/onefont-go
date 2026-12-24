@@ -6,7 +6,6 @@ package onefont
 
 import (
 	"bytes"
-	"compress/zlib"
 	"encoding/binary"
 	"errors"
 	"runtime"
@@ -342,18 +341,17 @@ func TestPlansSurviveScriptAlternation(t *testing.T) {
 }
 
 func TestWOFFTablesShareOneInflater(t *testing.T) {
-	var z bytes.Buffer
-	w := zlib.NewWriter(&z)
-	w.Write(make([]byte, 64))
-	w.Close()
+	// 64 zero bytes as a zlib stream. It is fixed here because what a Writer makes
+	// of so little differs between Go versions, and a table must not grow.
+	const z = "\x78\x9c\x63\x60\xa0\x0c\x00\x00\x00\x40\x00\x01"
 	const n = 3000
 	var dir, data []byte
 	off := 44 + 20*n
 	for i := range n {
-		for _, v := range []int{i + 1, off + len(data), z.Len(), 64, 0} {
+		for _, v := range []int{i + 1, off + len(data), len(z), 64, 0} {
 			dir = binary.BigEndian.AppendUint32(dir, uint32(v))
 		}
-		data = append(data, z.Bytes()...)
+		data = append(data, z...)
 	}
 	head := make([]byte, 44)
 	copy(head, "wOFF")
