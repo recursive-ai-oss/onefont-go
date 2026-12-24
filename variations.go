@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/onefont/internal/varstore"
 )
@@ -278,14 +279,21 @@ func (f *Face) NamedInstances() []NamedInstance {
 		return nil
 	}
 	var out []NamedInstance
+	// Tens of thousands of instances and of name records fit in a small
+	// font, so the table is walked once for all of them.
+	want := make(map[NameID]bool, len(vt.instances))
 	for _, r := range vt.instances {
-		ni := NamedInstance{Name: f.Name(NameID(r.subfamily)), SubfamilyNameID: NameID(r.subfamily),
+		want[NameID(r.subfamily)], want[NameID(r.postscript)] = true, true
+	}
+	names := f.names(want)
+	for _, r := range vt.instances {
+		ni := NamedInstance{Name: names[NameID(r.subfamily)], SubfamilyNameID: NameID(r.subfamily),
 			PostScriptNameID: NameID(r.postscript), Coords: make([]float32, len(r.coords))}
 		for i, c := range r.coords {
 			ni.Coords[i] = float32(c)
 		}
 		if r.postscript != 0 && r.postscript != 0xFFFF {
-			ni.PostScriptName = f.Name(NameID(r.postscript))
+			ni.PostScriptName = names[NameID(r.postscript)]
 		}
 		out = append(out, ni)
 	}
@@ -380,6 +388,9 @@ type Instance struct {
 	coords []int16
 	user   []float64 // user-space values the instance was made from; nil when made from coordinates
 	active bool      // some coordinate is not 0
+
+	cache   atomic.Pointer[glyphCache] // what shaping worked out per glyph
+	metrics atomic.Pointer[Metrics]
 }
 
 // Instance returns the face at the design vars name (see Normalize for how
@@ -544,7 +555,8 @@ func (in *Instance) Outline(g GlyphID, sink PathSink) error {
 	if !in.active {
 		return in.face.Outline(g, sink)
 	}
-	return in.face.outline(g, sink, in)
+	_, err := in.face.outline(g, sink, in)
+	return err
 }
 
 // GlyphPath returns glyph g's outline at the instance as a Path.
@@ -581,28 +593,50 @@ func (in *Instance) hmetrics(g GlyphID) (advance, lsb int32) {
 	if !in.active {
 		return
 	}
-	vt := in.vt
-	if h := vt.hvar; h != nil {
+	if h := in.vt.hvar; h != nil && h.lsb {
+		o, i := h.lsbMap.Lookup(int(g))
+		lsb += roundHalfUp(h.store.Delta(o, i, in.coords))
+	}
+	return advance + in.advanceDelta(g), lsb
+}
+
+// advanceDelta is what the design position adds to a glyph's advance, from
+// HVAR or, without it, from the phantom points of gvar.
+func (in *Instance) advanceDelta(g GlyphID) int32 {
+	h, gv := in.vt.hvar, in.vt.gvar
+	if h == nil && (gv == nil || in.face.format != OutlineTrueType) {
+		return 0
+	}
+	c := glyphCacheOf(&in.cache)
+	if d, ok := c.advance(g); ok {
+		return d
+	}
+	if c.spent.Load() >= maxGlyphWork {
+		return 0
+	}
+	var d int32
+	if h != nil {
 		outer, inner := 0, int(g)
 		if h.hasAdv {
 			outer, inner = h.adv.Lookup(int(g))
 		}
-		advance += roundHalfUp(h.store.Delta(outer, inner, in.coords))
-		if h.lsb {
-			o, i := h.lsbMap.Lookup(int(g))
-			lsb += roundHalfUp(h.store.Delta(o, i, in.coords))
-		}
-		return
+		d = roundHalfUp(h.store.Delta(outer, inner, in.coords))
+		c.spent.Add(int64(h.store.NumRegions(outer)) * int64(h.store.AxisCount()))
+	} else {
+		v, work := in.face.gvarAdvanceDelta(int(g), in)
+		d = roundHalfUp(v)
+		c.spent.Add(int64(work))
 	}
-	if vt.gvar != nil && in.face.format == OutlineTrueType {
-		advance += roundHalfUp(in.face.gvarAdvanceDelta(int(g), in))
-	}
-	return
+	c.setAdvance(g, d)
+	return d
 }
 
 // Advance returns the advance width at the instance (see HMetrics).
 func (in *Instance) Advance(g GlyphID) int32 {
-	a, _ := in.hmetrics(g)
+	a := in.face.Advance(g)
+	if in.active {
+		a += in.advanceDelta(g)
+	}
 	return a
 }
 
@@ -625,10 +659,14 @@ func (in *Instance) mvarDelta(tag string) int32 {
 // Metrics returns the face's metrics changed by MVAR at the instance. Fields
 // MVAR has no record for, and the weight and width classes, are the face's.
 func (in *Instance) Metrics() Metrics {
-	m := in.face.Metrics()
 	if !in.active || in.vt.mvar == nil {
-		return m
+		return in.face.Metrics()
 	}
+	// Sixteen deltas, each as long as the font makes its region list: once.
+	if m := in.metrics.Load(); m != nil {
+		return *m
+	}
+	m := in.face.Metrics()
 	for _, e := range []struct {
 		tag string
 		dst *int32
@@ -643,6 +681,8 @@ func (in *Instance) Metrics() Metrics {
 	} {
 		*e.dst += in.mvarDelta(e.tag)
 	}
+	keep := m
+	in.metrics.Store(&keep)
 	return m
 }
 

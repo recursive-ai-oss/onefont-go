@@ -110,12 +110,17 @@ func (p *Path) All() iter.Seq[PathSegment] {
 // charstring of more than 256 thousand operators or deeper than 16
 // subroutines). A face with no outline table at all (colour bitmap and SVG
 // fonts; see [Face.HasOutlines]) gives every glyph an empty outline.
-func (f *Face) Outline(g GlyphID, sink PathSink) error { return f.outline(g, sink, nil) }
+func (f *Face) Outline(g GlyphID, sink PathSink) error {
+	_, err := f.outline(g, sink, nil)
+	return err
+}
 
-// outline draws glyph g at an instance, or at the default design when in is nil.
-func (f *Face) outline(g GlyphID, sink PathSink, in *Instance) error {
+// outline draws glyph g at an instance, or at the default design when in is
+// nil. work is what running the glyph's program cost: charstring operators, or
+// points moved by gvar tuples.
+func (f *Face) outline(g GlyphID, sink PathSink, in *Instance) (work int, err error) {
 	if int(g) >= f.numGlyphs {
-		return &FontError{Err: ErrGlyphID, Detail: "glyph id is not below maxp.numGlyphs"}
+		return 0, &FontError{Err: ErrGlyphID, Detail: "glyph id is not below maxp.numGlyphs"}
 	}
 	var coords []int16
 	if in != nil {
@@ -134,7 +139,7 @@ func (f *Face) outline(g GlyphID, sink PathSink, in *Instance) error {
 	// No outline table: colour fonts made of bitmaps, SVG documents or paint
 	// graphs. Every glyph is empty; the colour data is read through
 	// Colors, BitmapAt and SVGDocument.
-	return nil
+	return 0, nil
 }
 
 // GlyphPath returns glyph g's outline as a Path.
@@ -147,6 +152,8 @@ func (f *Face) GlyphPath(g GlyphID) (Path, error) {
 // outlineScratch is the working memory of one Outline call, pooled per Face
 // so a warmed-up call allocates nothing.
 type outlineScratch struct {
+	work int // gvar points processed for the outline being loaded
+
 	xs, ys []float32
 	fl     []uint8 // glyf point flags; bit 0 is on-curve
 	ends   []int

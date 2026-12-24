@@ -465,26 +465,27 @@ func (c *cffFont) fdFor(gid int) (int, bool) {
 	return 0, false
 }
 
-func (f *Face) outlineCFF(g GlyphID, sink PathSink, coords []int16) error {
+func (f *Face) outlineCFF(g GlyphID, sink PathSink, coords []int16) (work int, err error) {
 	c, err := f.loadCFF()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	code, ok := c.charstrings.get(int(g))
 	if !ok {
-		return invalid("CFF", "glyph has no charstring")
+		return 0, invalid("CFF", "glyph has no charstring")
 	}
 	fd, ok := c.fdFor(int(g))
 	if !ok || fd >= len(c.privs) {
-		return invalid("CFF", "glyph's FDSelect entry outside the FDArray")
+		return 0, invalid("CFF", "glyph's FDSelect entry outside the FDArray")
 	}
 	s := f.getScratch()
 	defer f.putScratch(s)
 	cs := &s.cs
 	if err := cs.reset(c, &c.privs[fd], sink, coords); err != nil {
-		return err
+		return 0, err
 	}
-	return cs.run(code)
+	err = cs.run(code)
+	return cs.steps, err
 }
 
 // parseCFF2 reads a CFF2 table's header, Top DICT, global subroutines,

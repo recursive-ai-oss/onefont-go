@@ -41,6 +41,7 @@ type NameRecord struct {
 type rawName struct {
 	platform, encoding, language, id int
 	str                              []byte
+	off                              int // of str, in the name table
 }
 
 // nameRecords walks the name table's records and yields those whose string
@@ -59,7 +60,7 @@ func (f *Face) nameRecords() iter.Seq[rawName] {
 			if !have(t, off, n) {
 				continue
 			}
-			rec := rawName{u16(t, r), u16(t, r+2), u16(t, r+4), u16(t, r+6), t[off : off+n]}
+			rec := rawName{u16(t, r), u16(t, r+2), u16(t, r+4), u16(t, r+6), t[off : off+n], off}
 			if !yield(rec) {
 				return
 			}
@@ -70,11 +71,15 @@ func (f *Face) nameRecords() iter.Seq[rawName] {
 // NameRecords yields every readable name record in table order. Records
 // whose platform and encoding have no decoder here (anything but Unicode,
 // Windows Unicode and Macintosh Roman) are skipped. Strings that are invalid
-// UTF-16 decode with U+FFFD in place of the bad unit.
+// UTF-16 decode with U+FFFD in place of the bad unit. Records may share a
+// string, which is decoded once; a table whose records point at different,
+// overlapping strings of more than eight times its own size has the records
+// past that left out.
 func (f *Face) NameRecords() iter.Seq[NameRecord] {
 	return func(yield func(NameRecord) bool) {
+		names := f.nameDecoder()
 		for r := range f.nameRecords() {
-			s, ok := decodeName(r)
+			s, ok := names.decode(r)
 			if !ok {
 				continue
 			}
@@ -83,6 +88,68 @@ func (f *Face) NameRecords() iter.Seq[NameRecord] {
 			}
 		}
 	}
+}
+
+// nameDecoder decodes the strings of one walk over the name table. Each
+// string is decoded once, and the bytes of different strings are counted.
+type nameDecoder struct {
+	seen map[nameString]string
+	left int // bytes still to decode
+}
+
+type nameString struct {
+	off, len int
+	mac      bool
+}
+
+func (f *Face) nameDecoder() nameDecoder {
+	return nameDecoder{left: 8*len(f.name) + 1<<16}
+}
+
+func (d *nameDecoder) decode(r rawName) (string, bool) {
+	if r.platform == PlatformMacintosh && r.encoding != 0 ||
+		r.platform == PlatformWindows && r.encoding != 0 && r.encoding != 1 && r.encoding != 10 ||
+		r.platform != PlatformUnicode && r.platform != PlatformWindows && r.platform != PlatformMacintosh {
+		return "", false
+	}
+	k := nameString{r.off, len(r.str), r.platform == PlatformMacintosh}
+	if s, ok := d.seen[k]; ok {
+		return s, true
+	}
+	if len(r.str) > d.left {
+		return "", false
+	}
+	s, ok := decodeName(r)
+	if ok {
+		d.left -= len(r.str)
+		if d.seen == nil {
+			d.seen = make(map[nameString]string)
+		}
+		d.seen[k] = s
+	}
+	return s, ok
+}
+
+// names returns what [Face.Name] returns for each id in want, in one walk over
+// the table.
+func (f *Face) names(want map[NameID]bool) map[NameID]string {
+	dec := f.nameDecoder()
+	out := make(map[NameID]string, len(want))
+	rank := make(map[NameID]int, len(want))
+	for r := range f.nameRecords() {
+		id := NameID(r.id)
+		if !want[id] {
+			continue
+		}
+		n := nameRank(r)
+		if best, ok := rank[id]; ok && n >= best {
+			continue
+		}
+		if s, ok := dec.decode(r); ok {
+			out[id], rank[id] = s, n
+		}
+	}
+	return out
 }
 
 // Name returns the string for id, or "" when the font has none. It prefers

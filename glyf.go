@@ -70,19 +70,20 @@ func (f *Face) glyphData(gid int) ([]byte, error) {
 	return f.glyf[start:end:end], nil
 }
 
-func (f *Face) outlineGlyf(g GlyphID, sink PathSink, vc *varCtx) error {
+func (f *Face) outlineGlyf(g GlyphID, sink PathSink, vc *varCtx) (work int, err error) {
 	s := f.getScratch()
 	defer f.putScratch(s)
 	s.xs, s.ys, s.fl, s.ends, s.stack, s.comp = s.xs[:0], s.ys[:0], s.fl[:0], s.ends[:0], s.stack[:0], s.comp[:0]
+	s.work = 0
 	if err := f.loadGlyf(s, int(g), vc); err != nil {
-		return err
+		return s.work, err
 	}
 	start := 0
 	for _, e := range s.ends {
 		emitContour(sink, s.xs[start:e+1], s.ys[start:e+1], s.fl[start:e+1])
 		start = e + 1
 	}
-	return nil
+	return s.work, nil
 }
 
 // loadGlyf collects the points and contour ends of glyph gid, with composites
@@ -421,6 +422,7 @@ func (f *Face) contourPoint(g GlyphID, n int, in *Instance) (x, y int32, ok bool
 	s := f.getScratch()
 	defer f.putScratch(s)
 	s.xs, s.ys, s.fl, s.ends, s.stack, s.comp = s.xs[:0], s.ys[:0], s.fl[:0], s.ends[:0], s.stack[:0], s.comp[:0]
+	s.work = 0
 	if err := f.loadGlyf(s, int(g), vc); err != nil || n >= len(s.xs) {
 		return 0, 0, false
 	}
