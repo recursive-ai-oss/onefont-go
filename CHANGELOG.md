@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Changed
 
 - `Segmenter.AppendLineBreaks` allocates once, not once per doubling, when the destination has no room (nil or too small): a paragraph of 150 characters cost 6 allocations with a nil destination and now costs 1. A reused destination with room still costs none.
