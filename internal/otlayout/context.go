@@ -41,10 +41,12 @@ func (c *ctx) applyContext(st []byte, chain bool) bool {
 func (c *ctx) tryRuleSet(set []byte, m *ruleMatch, chain bool, kind matchKind, bt, in, la []byte) bool {
 	for r := range u16(set, 0) {
 		rule := subAt(set, 2+2*r)
+		if c.ops--; c.ops < 0 {
+			break
+		}
 		if rule == nil {
 			continue
 		}
-		c.ops--
 		if setupRule(m, rule, chain, kind, bt, in, la) && c.applyRule(m) {
 			return true
 		}

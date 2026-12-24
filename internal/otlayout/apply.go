@@ -8,6 +8,8 @@ const (
 	minGrowth    = 8192
 	growthFactor = 4       // a run may grow to this many times its starting length...
 	maxExtra     = 1 << 20 // ...but by no more than this many glyphs
+
+	maxGlyphBudget = 2048
 )
 
 // growthLimit is the longest a buffer of n glyphs may become. Substitutions
@@ -42,7 +44,15 @@ type ctx struct {
 
 // workBudget is the number of steps a table may take on n glyphs.
 func workBudget(n, lookups int) int {
-	return (n+8)*(64+4*lookups) + 1<<16
+	return (n+8)*glyphBudget(lookups) + 1<<16
+}
+
+// glyphBudget is the work one glyph of a run adds to the budget. It grows with
+// the table's lookups up to maxGlyphBudget: a lookup costs a glyph one unit
+// when it does not apply, and a font of 500 lookups is a large one, while a
+// table can declare 65535.
+func glyphBudget(lookups int) int {
+	return min(64+4*lookups, maxGlyphBudget)
 }
 
 // ApplyGSUB runs the plan's substitution lookups, stage by stage, calling
@@ -193,7 +203,11 @@ func (c *ctx) applySubtables(l *lookup) bool {
 		gid = c.b.ID[c.b.idx]
 	}
 	for k := range l.nsub {
-		c.ops--
+		// One glyph can have tens of thousands of subtables, each with its own
+		// rules, so the budget is checked between them too.
+		if c.ops--; c.ops < 0 {
+			break
+		}
 		// A subtable that cannot start at this glyph is passed over; the step
 		// is charged as if it had been tried.
 		if c.subs != nil && !c.subs[k].maybe(gid) {
@@ -591,6 +605,9 @@ func (c *ctx) moveTo(p int) bool {
 		b.ensureOut()
 	}
 	n := b.out.Len()
+	// Lookup records can send the position back and forth across a long match,
+	// so the glyphs moved are work.
+	c.ops -= max(n-p, p-n)
 	switch {
 	case n < p:
 		k := p - n
@@ -605,6 +622,7 @@ func (c *ctx) moveTo(p int) bool {
 		k := n - p
 		if b.idx < k {
 			g := k - b.idx
+			c.ops -= b.Len() - b.idx
 			b.Glyphs.openGap(b.idx, g)
 			b.idx += g
 		}

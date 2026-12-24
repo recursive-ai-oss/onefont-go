@@ -145,6 +145,10 @@ func (c *ctx) gsubLigature(st []byte) bool {
 		lig := subAt(set, 2+2*k)
 		cnt := u16(lig, 2)
 		if lig == nil || cnt < 1 || cnt > maxContext || 4+2*(cnt-1) > len(lig) {
+			// A set of thousands of broken entries costs work too.
+			if c.ops--; c.ops < 0 {
+				break
+			}
 			continue
 		}
 		gid := uint32(u16(lig, 0))
@@ -191,10 +195,11 @@ func (c *ctx) ligate(gid uint32, pos *[maxContext]int, n int) {
 	b.ensureOut()
 	if isLig || isMarkLig {
 		old := in.Cluster[start]
-		mergeClusters(in.Cluster, start, start, pos[n-1]+1)
+		c.ops -= mergeClusters(in.Cluster, start, start, pos[n-1]+1)
 		if lo := in.Cluster[start]; lo != old {
 			for j := b.out.Len() - 1; j >= 0 && b.out.Cluster[j] == old; j-- {
 				b.out.Cluster[j] = lo
+				c.ops--
 			}
 		}
 	}

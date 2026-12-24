@@ -231,6 +231,10 @@ func (b *Buffer) Reverse() {
 // extends the range over neighbours that shared a cluster with its ends, so
 // clusters stay monotone and whole.
 func (b *Buffer) MergeClusters(start, end int) {
+	b.mergeRange(start, end)
+}
+
+func (b *Buffer) mergeRange(start, end int) (walked int) {
 	if start < 0 {
 		start = 0
 	}
@@ -238,27 +242,37 @@ func (b *Buffer) MergeClusters(start, end int) {
 		end = b.Len()
 	}
 	if end-start < 2 {
-		return
+		return 0
 	}
-	mergeClusters(b.Cluster, 0, start, end)
+	return mergeClusters(b.Cluster, 0, start, end)
 }
 
 // mergeClusters merges c[start:end] as MergeClusters does, without extending
-// the range below floor.
-func mergeClusters(c []uint32, floor, start, end int) {
+// the range below floor. It returns how many values it walked outside the
+// range, which a font can make long.
+func mergeClusters(c []uint32, floor, start, end int) (walked int) {
 	lo := c[start]
 	for i := start + 1; i < end; i++ {
 		lo = min(lo, c[i])
 	}
-	for end < len(c) && c[end-1] == c[end] {
-		end++
+	// A side whose edge already has the lowest value is left alone: the values
+	// equal to it would not change, and text that is one long cluster would be
+	// walked again at every merge.
+	from, to := start, end
+	if c[end-1] != lo {
+		for to < len(c) && c[to-1] == c[to] {
+			to++
+		}
 	}
-	for start > floor && c[start-1] == c[start] {
-		start--
+	if c[start] != lo {
+		for from > floor && c[from-1] == c[from] {
+			from--
+		}
 	}
-	for i := start; i < end; i++ {
+	for i := from; i < to; i++ {
 		c[i] = lo
 	}
+	return start - from + to - end
 }
 
 func (b *Buffer) allocLigID() uint16 {

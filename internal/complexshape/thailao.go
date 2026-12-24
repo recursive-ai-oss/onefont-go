@@ -17,8 +17,9 @@ import (
 // the font's mark positioning stacks those above it.
 type ThaiLao struct {
 	shaping.Default
-	runes []rune
-	src   []int32
+	runes  []rune
+	src    []int32
+	walked int // cluster values read after the vowels, for tests
 }
 
 // NewThaiLao returns the Thai and Lao shaper.
@@ -114,11 +115,23 @@ func (s *ThaiLao) Setup(c *shaping.Context, plan *otlayout.Plan, b *otlayout.Buf
 			home = b.Cluster[i+1]
 		}
 		old := b.Cluster[j]
+		// Text that is one grapheme cluster already has the group at home, and
+		// walking the cluster at every vowel would be quadratic.
+		if home == old && b.Cluster[i] == home {
+			for k := i + 1; k < j; k++ {
+				b.Cluster[k] = home
+			}
+			continue
+		}
 		for k := i; k <= j; k++ {
 			b.Cluster[k] = home
 		}
 		for k := j + 1; k < len(b.ID) && b.Cluster[k] == old; k++ {
 			b.Cluster[k] = home
+			s.walked++
 		}
 	}
 }
+
+// Walked returns how many cluster values Setup has rewritten after vowels.
+func (s *ThaiLao) Walked() int { return s.walked }
