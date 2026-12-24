@@ -108,11 +108,12 @@ func TestMarkBoxesRunOncePerGlyph(t *testing.T) {
 }
 
 func TestCompositeSharesOneVariationBudget(t *testing.T) {
-	// Glyph 2 places glyph 1, of 2000 points and 8 tuples, 1000 times.
+	// Glyph 2 places glyph 1, of 5000 points and 200 tuples, 50 times: each
+	// placing is within the limit, and the outline as a whole is not.
 	var comp []byte
-	for i := range 1000 {
+	for i := range 50 {
 		flags := 0x0022 // XY arguments, more components
-		if i == 999 {
+		if i == 49 {
 			flags = 0x0002
 		}
 		comp = append(comp, words(flags, 1, 0)...)
@@ -121,12 +122,16 @@ func TestCompositeSharesOneVariationBudget(t *testing.T) {
 	pts := make([]ft.GlyphPoint, 5000)
 	simple := ft.SimpleGlyph([]int{4999}, pts, nil)
 	dz := make([]int, 5004)
+	ts := make([]ft.Tuple, 200)
+	for i := range ts {
+		ts[i] = ft.Tuple{Peak: []float64{1}, DX: dz, DY: dz}
+	}
 	data := ft.With(ft.Custom([][]byte{nil, simple, glyph2}, ft.CmapSub{Plat: 3, Enc: 1, Data: words(4, 24, 0, 2, 2, 0, 0, 0xFFFF, 0, 0xFFFF, 1, 0)}),
 		ft.Table{Tag: "fvar", Data: ft.Fvar([]ft.AxisDef{{Tag: "wght", Min: 100, Def: 400, Max: 900, NameID: 256}})},
-		ft.Table{Tag: "gvar", Data: ft.Gvar(1, nil, []ft.GvarGlyph{{}, {Tuples: []ft.Tuple{{Peak: []float64{1}, DX: dz, DY: dz}}}, {}})})
+		ft.Table{Tag: "gvar", Data: ft.Gvar(1, nil, []ft.GvarGlyph{{}, {Tuples: ts}, {}})})
 	in := bold(t, data)
 	if _, err := in.GlyphPath(2); !errors.Is(err, ErrInvalidFont) {
-		t.Errorf("1000 components of 5000 varied points: %v, want the work limit", err)
+		t.Errorf("50 components of 5000 varied points: %v, want the work limit", err)
 	}
 }
 
