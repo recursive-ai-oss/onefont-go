@@ -393,13 +393,12 @@ func (f *Face) HasOutlines() bool { return f.format != OutlineNone }
 // OutlineFormat reports whether the face has TrueType, CFF or CFF2 outlines.
 func (f *Face) OutlineFormat() OutlineFormat { return f.format }
 
-// morxTable returns the parsed morx table of a face that shapes through it:
-// one with morx and no GSUB. Faces with both use GSUB, as other shapers do.
+// morxTable returns the parsed morx table of a face that shapes through it,
+// which is every face with a readable one, GSUB or not: fonts that carry both
+// are Apple's, and on them CoreText follows morx (observed on macOS).
 func (f *Face) morxTable() *otlayout.Morx {
 	f.morxOnce.Do(func() {
-		if !f.HasTable(TagGSUB) {
-			f.morx = otlayout.ParseMorx(f.Table(TagMorx))
-		}
+		f.morx = otlayout.ParseMorx(f.Table(TagMorx))
 	})
 	return f.morx
 }

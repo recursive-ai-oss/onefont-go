@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Text in Apple's fonts is shaped as macOS shapes it.** With Thonburi, Thai vowels and tone marks now combine with their consonants instead of coming out as separate glyphs drawn with dotted circles, and ligatures such as "fi" form in many of Apple's Latin fonts. The cause: a `morx` ligature whose final action is marked only "last" was never stored. 1.2.0, which did not read `morx`, shaped this text wrong too.
+- A `morx` lookup that gives glyph 0 now leaves the glyph as it is.
+
+### Changed
+
+- A face with a `morx` table is shaped through it even when it also has `GSUB`, as CoreText does. Fonts without `morx` shape exactly as before.
+- On a face that shapes through `morx`, Thai, Lao, Indic, Khmer, Myanmar and Universal Shaping Engine text reaches the table as typed (no splitting or reordering first), and on such a face without `GPOS` marks keep the advances the font gives them.
+
 ## [1.3.0] - 2026-12-24
 
 ### Changed

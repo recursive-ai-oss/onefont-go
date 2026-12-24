@@ -284,7 +284,8 @@ func (b *Buffer) morxNoncontextual(s *morxSub) {
 		if g == morxDeleted {
 			continue
 		}
-		if v, ok := lookupValue(s.body, int(g)); ok && v != morxDeleted {
+		// A looked-up glyph 0 means no substitution.
+		if v, ok := lookupValue(s.body, int(g)); ok && v != 0 && v != morxDeleted {
 			b.ID[i] = uint32(v)
 		}
 	}
@@ -448,7 +449,7 @@ func (b *Buffer) morxSubstitute(body []byte, substOff, idx, pos int) {
 	if substOff+lo >= len(body) {
 		return
 	}
-	if v, ok := lookupValue(body[substOff+lo:], int(b.ID[pos])); ok {
+	if v, ok := lookupValue(body[substOff+lo:], int(b.ID[pos])); ok && v != 0 {
 		b.ID[pos] = uint32(v)
 	}
 }
@@ -548,6 +549,7 @@ func (b *Buffer) morxLigature(body []byte, actOff, compOff, ligOff, act int, sta
 		a := uint32(mu32(body, actOff+4*act))
 		act++
 		last, store := a&0x80000000 != 0, a&0x40000000 != 0
+		store = store || last // "last" implies storage
 		off := int32(a & 0x3FFFFFFF)
 		if off&0x20000000 != 0 {
 			off |= ^int32(0x3FFFFFFF)

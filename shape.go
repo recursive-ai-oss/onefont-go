@@ -189,8 +189,8 @@ func WithLanguage(tag string) ShapeOption { return func(p *shapeParams) { p.lang
 
 // WithFeatures sets features on top of the script's defaults. Later settings
 // of a tag replace earlier ones. Features the font does not have are
-// ignored. A face that shapes through an AAT morx table (one with no GSUB)
-// takes the settings that have an AAT counterpart, such as liga, smcp, onum,
+// ignored. A face that shapes through an AAT morx table (any face that has
+// one, with or without GSUB) takes the settings that have an AAT counterpart, such as liga, smcp, onum,
 // frac and ss01 to ss20; value 0 switches a feature off and any other value
 // on, and the font's own defaults apply to the rest.
 func WithFeatures(features ...Feature) ShapeOption {

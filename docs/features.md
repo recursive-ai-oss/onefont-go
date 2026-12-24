@@ -26,8 +26,10 @@
   (the encoded image, strike and placement); `SVG ` documents. The package
   gives the data; drawing it is the caller's. Faces with no outline table (Noto
   Color Emoji as Linux ships it) parse, have metrics and shape. Faces with an
-  AAT `morx` table and no GSUB (Apple Color Emoji) shape through it, so flags,
-  keycaps, skin tones and families form.
+  AAT `morx` table (Apple Color Emoji and many of Apple's text fonts) shape
+  through it instead of GSUB, so flags, keycaps, skin tones, families,
+  ligatures and Thai and Indic forms come out as on macOS. The `kerx` and
+  `ankr` positioning tables and Apple's version 1.0 `kern` table are not read.
 - **Fallback:** a font per grapheme cluster over a chain of faces you supply,
   each run shaped with its own font's tables.
 - **Unicode data:** generated from the Unicode Character Database by

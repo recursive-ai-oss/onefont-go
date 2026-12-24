@@ -79,8 +79,12 @@
 // The package reads the tables and hands over the data; it never decodes an
 // image or draws a paint. A face with none of glyf, CFF or CFF2 ([Face.HasOutlines])
 // is read like any other, and gives every glyph an empty outline. Shaping a
-// face with an AAT morx table and no GSUB runs the morx chains, with the features
-// of [WithFeatures] mapped to AAT feature settings.
+// face with an AAT morx table runs the morx chains instead of GSUB, with the
+// features of [WithFeatures] mapped to AAT feature settings. The characters
+// reach the chains as typed (no script shaper splits or moves Thai, Lao, Indic,
+// Khmer, Myanmar or Universal Shaping Engine text first), GPOS still positions,
+// and without it marks keep the advances the font gives them. The kerx and ankr tables and
+// Apple's version 1.0 kern table are not read.
 //
 // # Units and offsets
 //

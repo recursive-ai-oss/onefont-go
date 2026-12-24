@@ -165,7 +165,7 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	}
 
 	e := s.plan(script, shapeDir)
-	sh := s.shaper(shaperKindOf(script))
+	sh := s.shaper(s.kindFor(script))
 	c := &e.ctx
 	c.Glyph, c.Covers, c.Advance = s.glyphFn, s.coversFn, s.advanceFn
 
@@ -188,10 +188,12 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	sh.Setup(c, e.plan, b)
 
 	// Steps 3 to 5: substitution, advances, positioning.
+	// A face with morx has no GSUB in its plan, so only one of the two runs.
 	e.plan.ApplyGSUB(b)
-	if m := s.face.morxTable(); m != nil {
+	morx := s.face.morxTable()
+	if morx != nil {
 		s.aat = aatRequests(s.aat, s.params.features, s.face.featTable())
-		b.ApplyMorx(m, s.aat)
+		b.ApplyMorx(morx, s.aat)
 	}
 	if b.Overflow {
 		dst.reset()
@@ -202,6 +204,11 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 		b.Ax[i] = s.advance(g)
 	}
 	beh := sh.Behavior()
+	// Without GPOS to place them, a morx face's marks sit where its own
+	// advances put them.
+	if morx != nil && c.GPOS == nil {
+		beh |= shaping.KeepMarkAdvances
+	}
 	if e.kernless && !e.kernOff && beh&shaping.NoKernFallback == 0 {
 		s.legacyKern()
 	}
@@ -342,6 +349,25 @@ func (s *Shaper) pickDirection() otlayout.Direction {
 	return otlayout.LTR
 }
 
+// kindFor returns the shaper that prepares the text of a run of script on
+// the current face. The plan of GPOS lookups stays that of the script.
+//
+// A morx table reorders and combines a script's characters by itself and
+// expects them as typed: moving a vowel sign or splitting one before the
+// table runs would do the work twice or hide the sequences it looks for. So
+// on such a face the scripts whose shapers rewrite the text take the default
+// shaper. Arabic keeps its mark reordering and Hebrew its composition.
+func (s *Shaper) kindFor(script ucd.Script) shaperKind {
+	k := shaperKindOf(script)
+	if s.face.morxTable() != nil {
+		switch k {
+		case kindThaiLao, kindIndic, kindKhmer, kindMyanmar, kindUSE:
+			return kindDefault
+		}
+	}
+	return k
+}
+
 func (s *Shaper) shaper(k shaperKind) shaping.Shaper {
 	if s.shapers[k] == nil {
 		s.shapers[k] = shaperConstructor(k)()
@@ -422,7 +448,13 @@ func sameFeatures(a, b []otlayout.Feature) bool {
 }
 
 func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Direction, coords []int16) {
-	gsub, _ := otlayout.ParseTable(s.face.Table(TagGSUB), false)
+	// morx takes the place of GSUB: to the plan and the shapers, a face that
+	// shapes through it has no substitution table.
+	var gsubData []byte
+	if s.face.morxTable() == nil {
+		gsubData = s.face.Table(TagGSUB)
+	}
+	gsub, _ := otlayout.ParseTable(gsubData, false)
 	gpos, _ := otlayout.ParseTable(s.face.Table(TagGPOS), true)
 	gdef := otlayout.ParseGDEF(s.face.Table(TagGDEF))
 	*e = planEntry{
@@ -444,7 +476,7 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 	pb.SetCoords(coords)
 	// Marks lose their advance before attachments are resolved, so several
 	// marks on one base all land on it.
-	if sh.Behavior()&shaping.KeepMarkAdvances == 0 {
+	if sh.Behavior()&shaping.KeepMarkAdvances == 0 && (s.face.morxTable() == nil || gpos != nil) {
 		pb.SetZeroMarkAdvances(otlayout.ZeroMarksLate)
 	}
 	e.plan = pb.BuildRanged(e.features, e.ranged)
