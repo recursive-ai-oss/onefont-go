@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-24
+
 ### Fixed
 
 - **Variable fonts and CFF fonts whose glyphs take long to run.** Shaping ran a glyph's variation data or charstring again for every occurrence: a 114 KB font cost 11 seconds for 1,000 letters. Each glyph is now worked out once per face or instance, also one that fails, and all of them within a bound per face or instance that counts the points and data read, so that thousands of glyphs sharing one long glyph or one block of variation data stop there too. A composite glyph shares one variation work limit over its components, and choosing a CFF2 variation data subtable counts its regions.
@@ -19,7 +21,6 @@ follows [Semantic Versioning](https://semver.org/).
 - **Fonts whose `GPOS` variation rows have thousands of regions** could keep one call summing them for many seconds: one call now sums at most 2^26 regions of rows longer than 64.
 - **Large mark filtering sets** asked for by thousands of lookups cost 8 seconds for 100,000 combining marks; a large set is now looked up in one step, with the same result.
 - **Name records, named instances, variable colour graphs and WOFF table directories** that multiplied a small file into gigabytes of strings or seconds of work.
-
 - **Text in Apple's fonts is shaped as macOS shapes it.** With Thonburi, Thai vowels and tone marks now combine with their consonants instead of coming out as separate glyphs drawn with dotted circles, and ligatures such as "fi" form in many of Apple's Latin fonts. The cause: a `morx` ligature whose final action is marked only "last" was never stored. 1.2.0, which did not read `morx`, shaped this text wrong too.
 - A variation sequence the font's `cmap` lists (an emoji keycap, say) is shaped as one glyph: the selector no longer stays behind as an invisible glyph.
 - A text that starts with a combining mark and is turned around to be shaped could give clusters out of order.
