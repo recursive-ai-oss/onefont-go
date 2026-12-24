@@ -153,6 +153,10 @@ func (f *Face) GlyphPath(g GlyphID) (Path, error) {
 // so a warmed-up call allocates nothing.
 type outlineScratch struct {
 	work int // gvar points processed for the outline being loaded
+	// read counts what else loading it went through: glyph points and
+	// components, tuple headers, shared point numbers and cleared deltas.
+	// Shaping charges it to the face with work.
+	read int
 
 	xs, ys []float32
 	fl     []uint8 // glyf point flags; bit 0 is on-curve

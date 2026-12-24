@@ -16,7 +16,7 @@ What a font can ask for by pointing at the same bytes many times is bounded:
 
 | Bound | Value | Above it |
 |---|---|---|
-| Glyph programs run for shaping, per face or instance (charstring operators, gvar points, HVAR regions) | 268 million | glyphs not yet worked out keep the default advance and have no box |
+| Glyph programs run for shaping, per face or instance (charstring operators; TrueType points and gvar data read; HVAR regions) | 67 million | glyphs not yet worked out keep the default advance and have no box |
 | gvar points processed for one outline, composite components included | 4 million | `ErrInvalidFont` |
 | Ligatures one glyph is tried against on the plain-run path | 1,024 | the run takes the general path, which has a budget |
 | Work per glyph of a run that a table's lookup count adds to the budget | 2048 | lookups stop being applied |

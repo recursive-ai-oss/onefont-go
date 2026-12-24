@@ -3,11 +3,12 @@ package onefont
 import "sync/atomic"
 
 // maxGlyphWork is what one face, or one instance, spends on glyph programs to
-// shape text: charstring operators, gvar points and variation regions. Each
-// glyph is worked out once, so the fonts in use stay far below it; a font
-// whose every glyph runs for long reaches it, and its remaining glyphs keep
-// their default advance and have no box.
-const maxGlyphWork = 1 << 28
+// shape text: charstring operators, variation regions and, for TrueType
+// glyphs, the points and variation data read. Each glyph is worked out once,
+// so the fonts in use stay far below it; a font with many glyphs that each run
+// for long, or that share one long glyph, reaches it, and its remaining glyphs
+// keep their default advance and have no box.
+const maxGlyphWork = 1 << 26
 
 // glyphBox is the box of a glyph's outline; ok is false without one.
 type glyphBox struct {

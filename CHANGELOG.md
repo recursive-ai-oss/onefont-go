@@ -8,7 +8,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **Variable fonts and CFF fonts whose glyphs take long to run.** Shaping ran a glyph's variation data or charstring again for every occurrence: a 114 KB font cost 11 seconds for 1,000 letters. Each glyph is now worked out once per face or instance, within a bound per face or instance. A composite glyph shares one variation work limit over its components, and choosing a CFF2 variation data subtable counts its regions.
+- **Variable fonts and CFF fonts whose glyphs take long to run.** Shaping ran a glyph's variation data or charstring again for every occurrence: a 114 KB font cost 11 seconds for 1,000 letters. Each glyph is now worked out once per face or instance, also one that fails, and all of them within a bound per face or instance that counts the points and data read, so that thousands of glyphs sharing one long glyph or one block of variation data stop there too. A composite glyph shares one variation work limit over its components, and choosing a CFF2 variation data subtable counts its regions.
 - **Layout tables that point at the same data many times.** Lookups, subtables, ligature sets, rules and feature variation conditions shared by offset could cost gigabytes or minutes for a few letters. Building a plan reads them within bounds, and a `Shaper` keeps enough plans that text alternating between scripts does not build them again.
 - **Substitutions that move or re-read long stretches of a run** (lookup records that jump back and forth, `morx` rearrangements, very large lookup counts) are charged to the work budget.
 - **Text that is one long grapheme cluster**, such as Thai vowels shaped with `WithGraphemeClusters`, took time quadratic in its length (25 seconds for 1 MB).

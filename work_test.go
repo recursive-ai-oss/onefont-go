@@ -77,8 +77,9 @@ func TestGlyphProgramsRunOncePerGlyph(t *testing.T) {
 	if got := run.AdvanceX[199]; got != base+16 {
 		t.Fatalf("advance %d, want %d", got, base+16)
 	}
-	// 8 tuples of 2004 points, for one glyph.
-	if got := in.cache.Load().spent.Load(); got != 8*2004 {
+	// The deltas of 2004 points cleared, then 8 tuples over them with one axis
+	// each, for one glyph.
+	if got := in.cache.Load().spent.Load(); got != 2004+8*(2004+1) {
 		t.Errorf("spent %d, want the cost of one glyph", got)
 	}
 	// Past the budget a glyph keeps the advance of the default design.
@@ -103,6 +104,127 @@ func TestMarkBoxesRunOncePerGlyph(t *testing.T) {
 	}
 	if got := f.boxes.Load().spent.Load(); got == 0 || got > 40 {
 		t.Errorf("spent %d operators, want those of two glyphs", got)
+	}
+}
+
+// sharedGlyphFont maps used characters from U+4E00 to as many glyphs, all of
+// which point at one glyph of the given points and at one block of variation
+// data, with a tuple that applies at peak 1 and not at peak -1.
+func sharedGlyphFont(points, used int, peak float64) []byte {
+	pts := make([]ft.GlyphPoint, points)
+	for i := range pts {
+		pts[i] = ft.GlyphPoint{On: true}
+	}
+	g := ft.SimpleGlyph([]int{points - 1}, pts, nil)
+	for len(g)%4 != 0 {
+		g = append(g, 0)
+	}
+	dz := make([]int, points+4)
+	one := ft.Gvar(1, nil, []ft.GvarGlyph{{Tuples: []ft.Tuple{{Peak: []float64{peak}, DX: dz, DY: dz}}}})
+	be := binary.BigEndian
+	data := one[be.Uint32(one[16:]):]
+	// Offsets that alternate between the two ends make every odd glyph the
+	// whole block.
+	n := 2 * used
+	start := uint32(20 + 4*(n+1))
+	gvar := be.AppendUint32(words(1, 0, 1, 0), start)
+	gvar = be.AppendUint32(append(gvar, words(n, 1)...), start)
+	var loca []byte
+	for i := range n + 1 {
+		var a, b int
+		if i >= 2 && i%2 == 0 {
+			a, b = len(data), len(g)
+		}
+		gvar = be.AppendUint32(gvar, uint32(a))
+		loca = be.AppendUint32(loca, uint32(b))
+	}
+	cmap := words(12, 0)
+	for _, v := range []int{16 + 12*used, 0, used} {
+		cmap = be.AppendUint32(cmap, uint32(v))
+	}
+	for i := range used {
+		for _, v := range []int{0x4E00 + i, 0x4E00 + i, 2*i + 1} {
+			cmap = be.AppendUint32(cmap, uint32(v))
+		}
+	}
+	return ft.With(ft.Custom(make([][]byte, n), ft.CmapSub{Plat: 3, Enc: 10, Data: cmap}),
+		ft.Table{Tag: "glyf", Data: g}, ft.Table{Tag: "loca", Data: loca},
+		ft.Table{Tag: "fvar", Data: ft.Fvar([]ft.AxisDef{{Tag: "wght", Min: 100, Def: 400, Max: 900, NameID: 256}})},
+		ft.Table{Tag: "gvar", Data: append(gvar, data...)})
+}
+
+func TestGlyphsSharingOneBlockShareOneBudget(t *testing.T) {
+	const points, used = 60000, 700
+	in := bold(t, sharedGlyphFont(points, used, 1))
+	text := make([]rune, used)
+	for i := range text {
+		text[i] = rune(0x4E00 + i)
+	}
+	run, err := Shape(string(text), in)
+	if err != nil || len(run.Glyphs) != used {
+		t.Fatal(len(run.Glyphs), err)
+	}
+	// Glyph by glyph the work is small; all of them stop at the budget, which
+	// the last one may pass.
+	if got := in.cache.Load().spent.Load(); got < maxGlyphWork || got > maxGlyphWork+4*points {
+		t.Errorf("spent %d, want the budget of %d", got, maxGlyphWork)
+	}
+}
+
+func TestTuplesThatDoNotApplyAreCounted(t *testing.T) {
+	// No delta is ever added, yet each glyph reads all its points.
+	const points, used = 60000, 20
+	in := bold(t, sharedGlyphFont(points, used, -1))
+	s := NewShaper()
+	s.face, s.inst = in.face, in
+	for i := range used {
+		s.glyphBox(uint32(2*i + 1))
+	}
+	if got := in.cache.Load().spent.Load(); got < points*used {
+		t.Errorf("spent %d for %d glyphs of %d points", got, used, points)
+	}
+}
+
+func TestFailedGlyphProgramsRunOnce(t *testing.T) {
+	// Advances: the second tuple of the glyph lies outside its data, after the
+	// first one has been applied.
+	data := gvarFont(2000, 2)
+	i := bytes.Index(data, []byte{0, 2, 0, 16})
+	if i < 0 {
+		t.Fatal("no tuple headers")
+	}
+	binary.BigEndian.PutUint16(data[i+10:], 0xFFFF)
+	in := bold(t, data)
+	if _, err := Shape("A", in); err != nil {
+		t.Fatal(err)
+	}
+	once := in.cache.Load().spent.Load()
+	run, err := Shape(strings.Repeat("A", 300), in)
+	if err != nil || run.AdvanceX[299] != in.face.Advance(1) {
+		t.Fatal("advance", run.AdvanceX[299], err)
+	}
+	if got := in.cache.Load().spent.Load(); once == 0 || got != once {
+		t.Errorf("spent %d, then %d for 300 more of the glyph", once, got)
+	}
+
+	// Mark placement: a subroutine that calls itself until the nesting limit.
+	bad := ft.CharString(-107, ft.OpCallsubr)
+	f, err := Parse(ft.CustomCFF([][]byte{bad, bad, bad, bad}, nil, [][]byte{bad}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.GlyphPath(1); err == nil {
+		t.Fatal("the charstring should fail")
+	}
+	if _, err := Shape("A\u0301", f); err != nil {
+		t.Fatal(err)
+	}
+	once = f.boxes.Load().spent.Load()
+	if _, err := Shape("A"+strings.Repeat("\u0301", 500), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.boxes.Load().spent.Load(); once == 0 || got != once {
+		t.Errorf("spent %d, then %d for 500 more of the mark", once, got)
 	}
 }
 

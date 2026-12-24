@@ -74,16 +74,16 @@ func (f *Face) outlineGlyf(g GlyphID, sink PathSink, vc *varCtx) (work int, err 
 	s := f.getScratch()
 	defer f.putScratch(s)
 	s.xs, s.ys, s.fl, s.ends, s.stack, s.comp = s.xs[:0], s.ys[:0], s.fl[:0], s.ends[:0], s.stack[:0], s.comp[:0]
-	s.work = 0
+	s.work, s.read = 0, 0
 	if err := f.loadGlyf(s, int(g), vc); err != nil {
-		return s.work, err
+		return s.work + s.read, err
 	}
 	start := 0
 	for _, e := range s.ends {
 		emitContour(sink, s.xs[start:e+1], s.ys[start:e+1], s.fl[start:e+1])
 		start = e + 1
 	}
-	return s.work, nil
+	return s.work + s.read, nil
 }
 
 // loadGlyf collects the points and contour ends of glyph gid, with composites
@@ -257,6 +257,7 @@ func (f *Face) pushGlyph(s *outlineScratch, gid int, vc *varCtx) error {
 			}
 		case nc == -1:
 			fr.done, fr.more, fr.pos = false, true, 10
+			s.read++
 			if vc != nil {
 				n, err := countComponents(data)
 				if err != nil {
@@ -296,6 +297,9 @@ func readSimple(s *outlineScratch, d []byte, nc int) error {
 	if base+n > maxGlyfPoints {
 		return invalid("glyf", "too many points")
 	}
+	// Counted before decoding: a glyph that turns out truncated has been read
+	// this far.
+	s.read += n
 	pos := 12 + 2*nc + u16(d, 10+2*nc) // skip the hinting instructions
 	end := base + n
 	for len(s.fl) < end {
