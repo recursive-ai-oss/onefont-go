@@ -9,9 +9,10 @@ import (
 )
 
 // planCacheSize is how many plans a Shaper keeps. A plan costs a walk over
-// the font's lookup list, so a few are worth keeping for text that switches
-// between faces, scripts or languages.
-const planCacheSize = 8
+// the font's lookup list. Text that switches between scripts run after run
+// must find every one of them again, or a font of many lookups would be read
+// once per run; Unicode has fewer scripts than this.
+const planCacheSize = 256
 
 type planEntry struct {
 	face      *Face
@@ -56,8 +57,7 @@ type Shaper struct {
 	pieces []FontRun     // their pieces
 
 	shapers [numShaperKinds]shaping.Shaper
-	plans   [planCacheSize]planEntry
-	nplans  int
+	plans   []*planEntry
 	tick    uint64
 
 	aat      []otlayout.MorxRequest // scratch: the call's features as AAT settings
@@ -398,23 +398,22 @@ ranges:
 	if s.inst != nil {
 		coords = s.inst.coords
 	}
-	for i := 0; i < s.nplans; i++ {
-		e := &s.plans[i]
-		if e.face == s.face && e.script == script && e.dir == dir && e.language == s.params.language &&
+	for _, e := range s.plans {
+		if e.script == script && e.face == s.face && e.dir == dir && e.language == s.params.language &&
 			sameCoords(e.coords, coords) && sameFeatures(e.features, s.feats) && sameFeatures(e.ranged, s.rfeats) {
 			e.used = s.tick
 			return e
 		}
 	}
 	var e *planEntry
-	if s.nplans < planCacheSize {
-		e = &s.plans[s.nplans]
-		s.nplans++
+	if len(s.plans) < planCacheSize {
+		e = new(planEntry)
+		s.plans = append(s.plans, e)
 	} else {
-		e = &s.plans[0]
-		for i := range s.plans {
-			if s.plans[i].used < e.used {
-				e = &s.plans[i]
+		e = s.plans[0]
+		for _, o := range s.plans {
+			if o.used < e.used {
+				e = o
 			}
 		}
 	}

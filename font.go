@@ -136,6 +136,8 @@ type Face struct {
 
 	scratch sync.Pool // *outlineScratch, reused between Outline calls
 
+	boxes atomic.Pointer[glyphCache] // glyph boxes shaping read from outlines
+
 	colrOnce sync.Once
 	colr     *colrTable
 	cpalOnce sync.Once

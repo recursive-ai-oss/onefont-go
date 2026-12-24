@@ -8,6 +8,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Variable fonts and CFF fonts whose glyphs take long to run.** Shaping ran a glyph's variation data or charstring again for every occurrence: a 114 KB font cost 11 seconds for 1,000 letters. Each glyph is now worked out once per face or instance, within a bound per face or instance. A composite glyph shares one variation work limit over its components, and choosing a CFF2 variation data subtable counts its regions.
+- **Layout tables that point at the same data many times.** Lookups, subtables, ligature sets, rules and feature variation conditions shared by offset could cost gigabytes or minutes for a few letters. Building a plan reads them within bounds, and a `Shaper` keeps enough plans that text alternating between scripts does not build them again.
+- **Substitutions that move or re-read long stretches of a run** (lookup records that jump back and forth, `morx` rearrangements, very large lookup counts) are charged to the work budget.
+- **Text that is one long grapheme cluster**, such as Thai vowels shaped with `WithGraphemeClusters`, took time quadratic in its length (25 seconds for 1 MB).
+- **Name records, named instances, variable colour graphs and WOFF table directories** that multiplied a small file into gigabytes of strings or seconds of work.
+
 - **Text in Apple's fonts is shaped as macOS shapes it.** With Thonburi, Thai vowels and tone marks now combine with their consonants instead of coming out as separate glyphs drawn with dotted circles, and ligatures such as "fi" form in many of Apple's Latin fonts. The cause: a `morx` ligature whose final action is marked only "last" was never stored. 1.2.0, which did not read `morx`, shaped this text wrong too.
 - A `morx` lookup that gives glyph 0 now leaves the glyph as it is.
 - `ShapeText` and `Bidi.Runs` no longer drop the characters that the bidirectional algorithm removes (joiners, soft hyphens, tag characters, embedding controls) at the end or start of a run or of the text: a flag made of tag characters, such as England's, at the very end of a text was drawn as a plain black flag. The runs now cover every byte, each removed character at the level of the character before it, or the paragraph level when there is none (UAX #9 section 5.2).

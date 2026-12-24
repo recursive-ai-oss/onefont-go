@@ -81,24 +81,6 @@ func firstCoverage(typ int, gpos bool, st []byte) []byte {
 	return nil
 }
 
-// lookupDigest builds the start-glyph digest of lookup li.
-func lookupDigest(t *Table, li int) digest {
-	var d digest
-	l, ok := t.lookup(li)
-	if !ok {
-		return d
-	}
-	budget := digestWork
-	for k := range l.nsub {
-		typ, st := t.subtable(&l, k)
-		if typ == 0 {
-			continue
-		}
-		d.addCoverage(firstCoverage(typ, t.gpos, st), &budget)
-	}
-	return d
-}
-
 // NoStartDigests makes plans built afterwards try every glyph and every
 // subtable, as a plan without digests would. It exists so tests can compare
 // the two ways of shaping.
@@ -107,7 +89,10 @@ var NoStartDigests bool
 // lookupDigests builds the start-glyph digest of lookup li and, for a lookup
 // of several subtables, one digest per subtable, so a pass can pass over a
 // subtable that cannot start at the glyph without reading it.
-func lookupDigests(t *Table, li int) (digest, []digest) {
+// digestBudget is what the digests of one plan may still cost.
+type digestBudget struct{ work, subs int }
+
+func lookupDigests(t *Table, li int, total *digestBudget) (digest, []digest) {
 	var d digest
 	if NoStartDigests {
 		d.setFull()
@@ -118,10 +103,24 @@ func lookupDigests(t *Table, li int) (digest, []digest) {
 		return d, nil
 	}
 	var subs []digest
-	if l.nsub > 1 {
+	// Digests only pass subtables over, so a lookup that the plan's budget does
+	// not reach may start anywhere.
+	if total.work < l.nsub {
+		total.work = 0
+		d.setFull()
+		return d, nil
+	}
+	total.work -= l.nsub
+	if l.nsub > 1 && l.nsub <= total.subs {
+		total.subs -= l.nsub
 		subs = make([]digest, l.nsub)
 	}
-	budget, subBudget := digestWork, digestWork
+	budget, subBudget := min(digestWork, total.work), digestWork
+	if subs == nil {
+		subBudget = 0
+	}
+	before := budget
+	defer func() { total.work -= before - max(budget, 0) }()
 	for k := range l.nsub {
 		typ, st := t.subtable(&l, k)
 		if typ == 0 {

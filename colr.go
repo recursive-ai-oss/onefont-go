@@ -25,6 +25,7 @@ const (
 	maxPaintDepth = 64
 	maxPaintNodes = 1 << 16
 	maxColorStops = 256
+	maxWalkWork   = 1 << 26 // variation regions read by one walk
 )
 
 // ForegroundColor is the palette index that means "the colour of the text"
@@ -177,6 +178,7 @@ type Colors struct {
 	t      *colrTable
 	face   *Face
 	coords []int16
+	work   *int // set while walking: variation regions that may still be read
 }
 
 // Version returns the table version, 0 or 1; 0 for a nil *Colors.
@@ -298,6 +300,12 @@ func (c *Colors) delta(base, k int) float32 {
 	} else {
 		outer, inner = idx>>16, idx&0xFFFF
 	}
+	if c.work != nil {
+		if *c.work <= 0 {
+			return 0
+		}
+		*c.work -= c.t.store.NumRegions(outer) * c.t.store.AxisCount()
+	}
 	return float32(c.t.store.Delta(outer, inner, c.coords))
 }
 
@@ -412,6 +420,7 @@ type Paint struct {
 
 	stops  int // offset of the first stop
 	varNum bool
+	work   *int // what the walk that read the paint may still spend on deltas
 }
 
 // ColorStop is one stop of a gradient's colour line.
@@ -436,6 +445,7 @@ func (c *Colors) Paint(ref PaintRef) (Paint, error) {
 	}
 	f := int(t[o])
 	p.Format = uint8(f)
+	p.work = c.work
 	bad := func() (Paint, error) { return Paint{}, invalid("COLR", "paint shorter than its format") }
 	sub := func(at int) PaintRef { return PaintRef{uint32(o + u24(t, at))} }
 	switch f {
@@ -777,6 +787,11 @@ func (c *Colors) AppendStops(dst []ColorStop, p *Paint) []ColorStop {
 		return dst
 	}
 	t := c.t.data
+	if p.work != nil {
+		walking := *c
+		walking.work = p.work
+		c = &walking
+	}
 	size := 6
 	if p.varNum {
 		size = 10
@@ -869,6 +884,16 @@ func (c *Colors) Walk(root PaintRef, visit func(depth int, p Paint) bool) error 
 	sp := -1
 	nodes := 0
 	ref := root
+	// A node's variation deltas cost what the font gives their regions, and
+	// the graph can reach tens of thousands of nodes.
+	var work *int
+	if len(c.coords) != 0 {
+		walking := *c
+		work = new(int)
+		*work = maxWalkWork
+		walking.work = work
+		c = &walking
+	}
 	for {
 		nodes++
 		if nodes > maxPaintNodes {
@@ -877,6 +902,9 @@ func (c *Colors) Walk(root PaintRef, visit func(depth int, p Paint) bool) error 
 		p, err := c.Paint(ref)
 		if err != nil {
 			return err
+		}
+		if work != nil && *work <= 0 {
+			return fmt.Errorf("%w: paint graph has too many variation deltas", ErrLimit)
 		}
 		if sp+1 >= maxPaintDepth {
 			return fmt.Errorf("%w: paint graph deeper than %d", ErrLimit, maxPaintDepth)

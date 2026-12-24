@@ -6,7 +6,7 @@ import "recursiveai.org/go/onefont/internal/varstore"
 // each tuple that applies costs a pass over the glyph's points, so the total
 // is capped per glyph.
 const (
-	maxGvarWork = 1 << 22 // points processed over all tuples of one glyph
+	maxGvarWork = 1 << 22 // points processed over all tuples of one outline
 )
 
 type gvarTable struct {
@@ -232,7 +232,6 @@ func (g *gvarTable) glyphDeltas(s *outlineScratch, gid, nPts int, coords []int16
 			return err
 		}
 	}
-	work := 0
 	hdr := 4
 	ac := g.axisCount
 	for range count {
@@ -287,7 +286,9 @@ func (g *gvarTable) glyphDeltas(s *outlineScratch, gid, nPts int, coords []int16
 		if all {
 			cnt = nPts
 		}
-		if work += nPts; work > maxGvarWork {
+		// The bound is over the whole outline: a composite glyph can place one
+		// heavy glyph thousands of times.
+		if s.work += nPts; s.work > maxGvarWork {
 			return invalid("gvar", "too much tuple work for one glyph")
 		}
 		s.tdx, s.tdy = grow(s.tdx, cnt), grow(s.tdy, cnt)
@@ -416,15 +417,16 @@ func inferDelta(o, a, b, da, db float32) float32 {
 // gvarAdvanceDelta returns the change of glyph gid's advance from gvar's
 // phantom points: the horizontal movement of the right phantom point relative
 // to the left one (OpenType gvar, "Phantom points").
-func (f *Face) gvarAdvanceDelta(gid int, in *Instance) float64 {
+func (f *Face) gvarAdvanceDelta(gid int, in *Instance) (delta float64, work int) {
 	if gid >= f.numGlyphs {
-		return 0
+		return 0, 0
 	}
 	s := f.getScratch()
 	defer f.putScratch(s)
+	s.work = 0
 	data, err := f.glyphData(gid)
 	if err != nil {
-		return 0
+		return 0, s.work
 	}
 	n := 0
 	if len(data) >= 10 {
@@ -433,14 +435,14 @@ func (f *Face) gvarAdvanceDelta(gid int, in *Instance) float64 {
 			n = u16(data, 10+2*(nc-1)) + 1
 		case nc == -1:
 			if n, err = countComponents(data); err != nil {
-				return 0
+				return 0, s.work
 			}
 		}
 	}
 	if err := in.vt.gvar.glyphDeltas(s, gid, n+4, in.coords, nil, 0); err != nil {
-		return 0
+		return 0, s.work
 	}
-	return float64(s.dx[n+1]) - float64(s.dx[n])
+	return float64(s.dx[n+1]) - float64(s.dx[n]), s.work
 }
 
 // countComponents counts a composite glyph's component records.

@@ -20,6 +20,11 @@ const (
 	morxMaxStack     = 64
 	morxMaxGlyphs    = 65536
 	morxDeleted      = 0xFFFF
+
+	// Work of all the machines of one run, in transitions and glyphs moved:
+	// so much per glyph, plus a floor for short runs.
+	morxGlyphBudget = 1024
+	morxBaseBudget  = 1 << 16
 )
 
 // Morx is a parsed morx table. The zero value and nil apply nothing.
@@ -169,6 +174,7 @@ func (b *Buffer) ApplyMorx(m *Morx, req []MorxRequest) {
 	if m == nil || b.Len() == 0 {
 		return
 	}
+	work := morxGlyphBudget*min(b.Len(), morxMaxGlyphs) + morxBaseBudget
 	for ci := range m.chains {
 		ch := &m.chains[ci]
 		flags := ch.chainFlags(req)
@@ -186,7 +192,9 @@ func (b *Buffer) ApplyMorx(m *Morx, req []MorxRequest) {
 			}
 			switch s.kind {
 			case 0, 1, 2, 5:
-				b.morxMachine(s)
+				if work > 0 {
+					b.morxMachine(s, &work)
+				}
 			case 4:
 				b.morxNoncontextual(s)
 			}
@@ -346,7 +354,7 @@ const (
 	mxNone        = 0xFFFF
 )
 
-func (b *Buffer) morxMachine(s *morxSub) {
+func (b *Buffer) morxMachine(s *morxSub, work *int) {
 	x, ok := readSTX(s.body)
 	if !ok {
 		return
@@ -372,7 +380,8 @@ func (b *Buffer) morxMachine(s *morxSub) {
 	mark, first, last := -1, -1, -1
 	var stack [morxMaxStack]int
 	sp := 0
-	for ; budget > 0; budget-- {
+	for ; budget > 0 && *work > 0; budget-- {
+		*work--
 		n := b.Len()
 		atEnd := i >= n
 		class := 0
@@ -394,7 +403,11 @@ func (b *Buffer) morxMachine(s *morxSub) {
 				last = cur
 			}
 			if v := flags & 0xF; v != 0 && first >= 0 && last >= first && last < n {
-				b.morxRearrange(v, first, last)
+				// One step moves the whole marked range and the cluster around it.
+				cost := last - first + 1
+				cost += b.morxRearrange(v, first, last)
+				budget -= cost
+				*work -= cost
 			}
 		case 1:
 			mi, ci := mu16(s.body, d), mu16(s.body, d+2)
@@ -424,8 +437,12 @@ func (b *Buffer) morxMachine(s *morxSub) {
 			}
 		case 5:
 			var after int
+			before := b.Len()
 			cur, after = b.morxInsert(s.body, insAct, flags, mu16(s.body, d), mu16(s.body, d+2), cur, atEnd, &mark)
 			i = cur
+			if b.Len() > before {
+				*work -= (b.Len() - min(cur, b.Len())) / 4 // the glyphs shifted
+			}
 			if advance && !atEnd {
 				i = cur + after // the loop's step moves past the current glyph
 			}
@@ -464,32 +481,31 @@ var morxVerbs = [16]struct{ nFirst, nLast int }{
 
 // morxRearrange applies verb to glyphs first..last (inclusive) and merges the
 // clusters of the run.
-func (b *Buffer) morxRearrange(verb, first, last int) {
+func (b *Buffer) morxRearrange(verb, first, last int) (walked int) {
 	v := morxVerbs[verb]
 	m := last - first + 1
 	if m < v.nFirst+v.nLast {
-		return
+		return 0
 	}
-	var tmp [64]glyphRec
-	var run []glyphRec
-	if m <= len(tmp) {
-		run = tmp[:m]
-	} else {
-		run = make([]glyphRec, m)
+	// The range is copied aside and rebuilt, in memory kept for the next step.
+	if cap(b.moved) < 2*m {
+		b.moved = make([]glyphRec, 2*max(m, 64))
 	}
+	run := b.moved[:m]
 	for k := range m {
 		run[k] = b.rec(first + k)
 	}
 	// Pieces of the run: A = first nFirst glyphs, x = the middle, D = last nLast glyphs.
 	nf, nl := v.nFirst, v.nLast
 	a, x, d := run[:nf], run[nf:m-nl], run[m-nl:]
-	out := make([]glyphRec, 0, m)
-	rev := func(s []glyphRec) []glyphRec {
-		r := make([]glyphRec, len(s))
+	out := b.moved[m:m]
+	// The ends are at most two glyphs, so reversed copies fit in place.
+	var ends [4]glyphRec
+	rev := func(s []glyphRec, at int) []glyphRec {
 		for k := range s {
-			r[len(s)-1-k] = s[k]
+			ends[at+len(s)-1-k] = s[k]
 		}
-		return r
+		return ends[at : at+len(s)]
 	}
 	switch verb {
 	case 1: // Ax -> xA
@@ -501,34 +517,34 @@ func (b *Buffer) morxRearrange(verb, first, last int) {
 	case 4: // ABx -> xAB
 		out = append(append(out, x...), a...)
 	case 5: // ABx -> xBA
-		out = append(append(out, x...), rev(a)...)
+		out = append(append(out, x...), rev(a, 0)...)
 	case 6: // xCD -> CDx
 		out = append(append(out, d...), x...)
 	case 7: // xCD -> DCx
-		out = append(append(out, rev(d)...), x...)
+		out = append(append(out, rev(d, 2)...), x...)
 	case 8: // AxCD -> CDxA
 		out = append(append(append(out, d...), x...), a...)
 	case 9: // AxCD -> DCxA
-		out = append(append(append(out, rev(d)...), x...), a...)
+		out = append(append(append(out, rev(d, 2)...), x...), a...)
 	case 10: // ABxD -> DxAB
 		out = append(append(append(out, d...), x...), a...)
 	case 11: // ABxD -> DxBA
-		out = append(append(append(out, d...), x...), rev(a)...)
+		out = append(append(append(out, d...), x...), rev(a, 0)...)
 	case 12: // ABxCD -> CDxAB
 		out = append(append(append(out, d...), x...), a...)
 	case 13: // ABxCD -> CDxBA
-		out = append(append(append(out, d...), x...), rev(a)...)
+		out = append(append(append(out, d...), x...), rev(a, 0)...)
 	case 14: // ABxCD -> DCxAB
-		out = append(append(append(out, rev(d)...), x...), a...)
+		out = append(append(append(out, rev(d, 2)...), x...), a...)
 	case 15: // ABxCD -> DCxBA
-		out = append(append(append(out, rev(d)...), x...), rev(a)...)
+		out = append(append(append(out, rev(d, 2)...), x...), rev(a, 0)...)
 	default:
-		return
+		return 0
 	}
 	for k, r := range out {
 		b.putRec(first+k, r)
 	}
-	b.MergeClusters(first, last+1)
+	return b.mergeRange(first, last+1)
 }
 
 // morxLigature performs the ligature actions starting at action index act

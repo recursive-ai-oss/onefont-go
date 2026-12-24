@@ -1,5 +1,9 @@
 package otlayout
 
+// maxConditions is how many records and conditions are read to pick a feature
+// variation.
+const maxConditions = 1 << 16
+
 // FeatureVariations (OpenType "Common table formats", FeatureVariations
 // table): a list of condition sets, each paired with a table that replaces
 // feature tables. At a design position the first record whose conditions all
@@ -31,9 +35,15 @@ func (t *Table) featureSubstitution(coords []int16) []byte {
 		return nil
 	}
 	n := min(u32(fv, 4), (len(fv)-8)/8)
+	// Records may share one long condition set, so the conditions read are
+	// counted over all of them.
+	budget := maxConditions
 	for i := range n {
 		r := 8 + 8*i
-		if !conditionSetHolds(fv, u32(fv, r), coords) {
+		if budget <= 0 {
+			break
+		}
+		if !conditionSetHolds(fv, u32(fv, r), coords, &budget) {
 			continue
 		}
 		if o := u32(fv, r+4); o != 0 {
@@ -64,7 +74,8 @@ func (t *Table) substituteFeature(subst []byte, fi int) []byte {
 
 // conditionSetHolds evaluates the ConditionSet at offset off of fv. A null
 // offset is an empty set and holds; so does a set of no conditions.
-func conditionSetHolds(fv []byte, off int, coords []int16) bool {
+func conditionSetHolds(fv []byte, off int, coords []int16, budget *int) bool {
+	*budget--
 	if off == 0 {
 		return true
 	}
@@ -73,6 +84,9 @@ func conditionSetHolds(fv []byte, off int, coords []int16) bool {
 		return false
 	}
 	for k := range u16(cs, 0) {
+		if *budget--; *budget < 0 {
+			return false
+		}
 		if !matchCondition(sub(cs, u32(cs, 2+4*k)), coords) {
 			return false
 		}

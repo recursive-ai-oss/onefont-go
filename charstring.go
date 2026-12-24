@@ -80,6 +80,11 @@ func (c *charstring) vsindex(i int) error {
 	if i < 0 || i >= st.NumSets() || st.NumRegions(i) > csScalarsMax {
 		return c.fail("vsindex outside the variation store")
 	}
+	// Choosing a data subtable works out a scalar for each of its regions.
+	c.steps += st.NumRegions(i)
+	if c.steps > csStepsMax {
+		return c.fail("too many operators")
+	}
 	c.nscal = len(st.Scalars(i, c.coords, c.scal[:0]))
 	return nil
 }

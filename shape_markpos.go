@@ -132,19 +132,38 @@ func (s *Shaper) glyphBox(g uint32) (x0, y0, x1, y1 int32, ok bool) {
 		}
 		return int32(int16(u16(d, 2))), int32(int16(u16(d, 4))), int32(int16(u16(d, 6))), int32(int16(u16(d, 8))), true
 	}
-	s.markPath.Reset()
-	var err error
+	// Running a glyph program can cost a lot, and a text repeats its marks.
+	at := &f.boxes
 	if s.inst != nil {
-		err = s.inst.Outline(GlyphID(g), &s.markPath)
-	} else {
-		err = f.Outline(GlyphID(g), &s.markPath)
+		at = &s.inst.cache
 	}
+	c := glyphCacheOf(at)
+	box := c.box(GlyphID(g))
+	if box == nil {
+		if c.spent.Load() >= maxGlyphWork {
+			return 0, 0, 0, 0, false
+		}
+		box = s.outlineBox(GlyphID(g), c)
+		c.setBox(GlyphID(g), box)
+	}
+	return box.x0, box.y0, box.x1, box.y1, box.ok
+}
+
+// outlineBox runs the program of glyph g and returns the box of its points.
+func (s *Shaper) outlineBox(g GlyphID, c *glyphCache) *glyphBox {
+	s.markPath.Reset()
+	in := s.inst
+	if in != nil && !in.active {
+		in = nil
+	}
+	work, err := s.face.outline(g, &s.markPath, in)
+	c.spent.Add(int64(work))
 	if err != nil || len(s.markPath.Segments) == 0 {
-		return 0, 0, 0, 0, false
+		return &glyphBox{}
 	}
-	_, c := s.markPath.Bounds()
-	return int32(math.Floor(float64(c.MinX))), int32(math.Floor(float64(c.MinY))),
-		int32(math.Ceil(float64(c.MaxX))), int32(math.Ceil(float64(c.MaxY))), true
+	_, r := s.markPath.Bounds()
+	return &glyphBox{int32(math.Floor(float64(r.MinX))), int32(math.Floor(float64(r.MinY))),
+		int32(math.Ceil(float64(r.MaxX))), int32(math.Ceil(float64(r.MaxY))), true}
 }
 
 // placeMarks positions the combining marks of the buffer, which is in
