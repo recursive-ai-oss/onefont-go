@@ -601,3 +601,28 @@ func TestSharedPrivateDictsReadWithinBounds(t *testing.T) {
 		t.Errorf("overlapping Private DICTs: %v", err)
 	}
 }
+
+// A syllable no writing system has is left in the order of the text.
+func TestEndlessSyllableIsNotReordered(t *testing.T) {
+	// A face with a Devanagari script gets the Indic shaper.
+	nothing := words(1, 0, 1, 8, 2, 8, 1, 900, 1, 0)
+	gsub := bytes.Replace(sharedLayoutTable(1, []int{0}, nothing), []byte("DFLT"), []byte("dev2"), 1)
+	f, err := Parse(ft.With(ft.Custom(make([][]byte, 4), ft.CmapSub{Plat: 3, Enc: 1, Data: ft.Raw.Cmap4(map[int]int{0x915: 1, 0x94D: 2, 0x93F: 3})}),
+		ft.Table{Tag: "GSUB", Data: gsub}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Devanagari vowel I is drawn before the consonant it follows.
+	for _, n := range []int{1, 150} {
+		text := strings.Repeat("\u0915\u094d", n) + "\u0915\u093f"
+		run, err := Shape(text, f, WithScript("Deva"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Glyph 3 is the vowel, 1 the consonant.
+		moved := run.Glyphs[len(run.Glyphs)-1] == 1
+		if moved != (n == 1) {
+			t.Errorf("%d half consonants: reordered %v", n, moved)
+		}
+	}
+}

@@ -137,3 +137,40 @@ func TestVariationDeltaCosts(t *testing.T) {
 		t.Errorf("ops %d after a delta of %d regions, want %d", c.ops, regions, want)
 	}
 }
+
+// What one plan takes from a table is bounded: here 100 lookups that each list
+// 30000 subtables, all at the same bytes.
+func TestPlanSubtables(t *testing.T) {
+	const lookups, subtables = 100, 30000
+	script := append([]byte("DFLT"), w16(8, 4, 0, 0, 0xFFFF, 1, 0)...)
+	feat := w16(0, lookups)
+	for i := range lookups {
+		feat = append(feat, w16(i)...)
+	}
+	scripts := append(w16(1), script...)
+	feats := append(append(append(w16(1), "test"...), w16(8)...), feat...)
+	list := w16(lookups)
+	for range lookups {
+		list = append(list, w16(2+2*lookups)...)
+	}
+	list = append(list, w16(1, 0, subtables)...)
+	for range subtables {
+		list = append(list, w16(6+2*subtables)...)
+	}
+	list = append(list, w16(1, 6, 1, 1, 1, 900)...)
+	data := w16(1, 0, 10, 10+len(scripts), 10+len(scripts)+len(feats))
+	data = append(append(append(data, scripts...), feats...), list...)
+	tbl, err := ParseTable(data, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := NewPlanBuilder(tbl, nil, nil, []Tag{TagOf("DFLT")}, nil)
+	pb.EnableFeature(TagOf("test"))
+	planned := 0
+	for _, s := range pb.Build(nil).tables[GSUB].stages {
+		planned += len(s.lookups)
+	}
+	if want := maxPlanSubtables / subtables; planned != want {
+		t.Errorf("%d lookups planned, want %d", planned, want)
+	}
+}

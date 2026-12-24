@@ -71,15 +71,23 @@ func TestRunsOfOneCallShareTheWorkBudget(t *testing.T) {
 }
 
 func TestRunsOfOneCallShareTheGrowthLimit(t *testing.T) {
-	// Four lookups that each make eight glyphs of one: 4096 from a letter,
-	// which a run of one letter is allowed.
+	// Two lookups that each make eight glyphs of one: 64 from a letter, which
+	// a run of one letter is allowed. Four make 4096, more than one call may
+	// add to a text of one letter.
 	seq := bytesOf(words(1, 8, 1, 14), words(1, 1, 1), words(8, 1, 1, 1, 1, 1, 1, 1, 1))
 	lookup := bytesOf(words(2, 0, 1, 8), seq)
-	f, err := Parse(ft.With(ft.TrueType(), ft.Table{Tag: "GSUB", Data: sharedLayoutTable(4, []int{0, 1, 2, 3}, lookup)}))
+	f, err := Parse(ft.With(ft.TrueType(), ft.Table{Tag: "GSUB", Data: sharedLayoutTable(2, []int{0, 1}, lookup)}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run, err := Shape("A", f); err != nil || len(run.Glyphs) != 4096 {
+	four, err := Parse(ft.With(ft.TrueType(), ft.Table{Tag: "GSUB", Data: sharedLayoutTable(4, []int{0, 1, 2, 3}, lookup)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Shape("A", four); !errors.Is(err, ErrLimit) {
+		t.Error("4096 glyphs of a letter:", err)
+	}
+	if run, err := Shape("A", f); err != nil || len(run.Glyphs) != 64 {
 		t.Fatal("one letter", err)
 	}
 	text, runs := alternating(1000)
@@ -96,7 +104,7 @@ func TestRunsOfOneCallShareTheGrowthLimit(t *testing.T) {
 				glyphs += len(r.Run.Glyphs)
 			}
 		}
-		if !errors.Is(last, ErrLimit) || glyphs > 40000 {
+		if !errors.Is(last, ErrLimit) || glyphs > 20000 {
 			t.Errorf("%s: %d glyphs, %v; want ErrLimit", name, glyphs, last)
 		}
 	}

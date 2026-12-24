@@ -178,7 +178,7 @@ func (b *Buffer) ApplyMorx(m *Morx, req []MorxRequest) {
 	m2 := min(n, morxMaxGlyphs)
 	work := b.grant(poolMorx, m2, morxGlyphBudget, morxBaseBudget, morxGlyphBudget*m2+morxBaseBudget)
 	granted := work
-	b.morxMax = b.lengthLimit(n, morxMaxGlyphs, morxMaxGlyphs)
+	b.morxMax = b.lengthLimit(n, morxMaxGlyphs)
 	for ci := range m.chains {
 		ch := &m.chains[ci]
 		flags := ch.chainFlags(req)

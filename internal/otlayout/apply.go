@@ -68,7 +68,7 @@ func (p *Plan) ApplyGSUB(b *Buffer) {
 	gb := glyphBudget(tp.table.LookupCount())
 	ops := b.grant(poolGSUB, n, gb, 8*gb+1<<16, workBudget(n, tp.table.LookupCount()))
 	c := ctx{b: b, gdef: p.gdef, table: tp.table, gsub: true,
-		ops: ops, maxLen: b.lengthLimit(n, growthLimit(n), minGrowth)}
+		ops: ops, maxLen: b.lengthLimit(n, growthLimit(n))}
 	for s := range tp.stages {
 		st := &tp.stages[s]
 		for li := range st.lookups {
