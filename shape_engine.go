@@ -162,7 +162,8 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	// asked for. Glyphs of one cluster keep their logical order. Lookups
 	// that look at neighbours then see them in reading order.
 	shapeDir := dir
-	if dir == otlayout.RTL && nativeLTR(script) {
+	reversed := dir == otlayout.RTL && nativeLTR(script)
+	if reversed {
 		s.reverseClusters()
 		shapeDir = otlayout.LTR
 	}
@@ -179,6 +180,7 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 		s.text.Src = append(s.text.Src, int32(i))
 	}
 	sh.Prepare(c, &s.text)
+	s.mergeReordered(reversed)
 
 	// Step 2: characters to glyphs.
 	b := &s.buf
@@ -490,6 +492,25 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 		if f.Tag == otlayout.TagOf("kern") {
 			e.kernOff = f.Value == 0
 		}
+	}
+}
+
+// mergeReordered makes one cluster of the characters that preparing the text
+// moved past each other: canonical ordering can carry a mark over the mark of
+// the cluster before it, which a text turned around for shaping has next to
+// it. The clusters rise along the text, or fall when it is turned around.
+func (s *Shaper) mergeReordered(falling bool) {
+	src := s.text.Src
+	n := len(src)
+	low := ^uint32(0)
+	for k := range n {
+		i := n - 1 - k
+		if falling {
+			i = k
+		}
+		c := &s.cluster[src[i]]
+		low = min(low, *c)
+		*c = low
 	}
 }
 

@@ -372,3 +372,19 @@ func TestGuessedGlyphClasses(t *testing.T) {
 		t.Errorf("with GDEF classes the shaper leaves bases to GDEF, props %#x", p)
 	}
 }
+
+// A text that starts with a mark, turned around to be shaped the way its
+// script reads, has marks of two clusters next to each other; ordering them
+// makes one cluster of the two.
+func TestMarksOrderedAcrossClustersMerge(t *testing.T) {
+	f, err := Parse(fonttest.TrueType())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := shapeString(t, f, "\u07f2 \u07ec", WithScript("Thai"), WithDirection(DirectionRTL))
+	for i := 1; i < len(r.Clusters); i++ {
+		if r.Clusters[i] > r.Clusters[i-1] {
+			t.Fatalf("clusters of a right-to-left run rise: %v", r.Clusters)
+		}
+	}
+}
