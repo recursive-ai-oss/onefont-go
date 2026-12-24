@@ -118,6 +118,7 @@ func unwrapWOFF(data []byte, maxOut int) ([]byte, error) {
 	prev := uint32(0)
 	type span struct{ lo, hi int }
 	var spans []span
+	var zr io.ReadCloser
 	for i := 0; i < n; i++ {
 		e := 44 + 20*i
 		tag, off, comp, orig, sum := be32(data, e), int(be32(data, e+4)), int(be32(data, e+8)), int(be32(data, e+12)), be32(data, e+16)
@@ -138,7 +139,14 @@ func unwrapWOFF(data []byte, maxOut int) ([]byte, error) {
 		if comp == orig {
 			tab = raw
 		} else {
-			zr, err := zlib.NewReader(bytes.NewReader(raw))
+			// One reader serves every table: a small file can list tens of
+			// thousands.
+			var err error
+			if zr == nil {
+				zr, err = zlib.NewReader(bytes.NewReader(raw))
+			} else {
+				err = zr.(zlib.Resetter).Reset(bytes.NewReader(raw), nil)
+			}
 			if err != nil {
 				return nil, invalid("WOFF table is not zlib data")
 			}
