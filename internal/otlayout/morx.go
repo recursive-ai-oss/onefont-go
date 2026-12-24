@@ -174,7 +174,11 @@ func (b *Buffer) ApplyMorx(m *Morx, req []MorxRequest) {
 	if m == nil || b.Len() == 0 {
 		return
 	}
-	work := morxGlyphBudget*min(b.Len(), morxMaxGlyphs) + morxBaseBudget
+	n := b.Len()
+	m2 := min(n, morxMaxGlyphs)
+	work := b.grant(poolMorx, m2, morxGlyphBudget, morxBaseBudget, morxGlyphBudget*m2+morxBaseBudget)
+	granted := work
+	b.morxMax = b.lengthLimit(n, morxMaxGlyphs, morxMaxGlyphs)
 	for ci := range m.chains {
 		ch := &m.chains[ci]
 		flags := ch.chainFlags(req)
@@ -204,6 +208,8 @@ func (b *Buffer) ApplyMorx(m *Morx, req []MorxRequest) {
 		}
 	}
 	b.morxCompact()
+	b.spend(poolMorx, granted, work)
+	b.grew(n)
 }
 
 // morxCompact drops deleted glyphs.
@@ -601,7 +607,7 @@ func (b *Buffer) morxInsert(body []byte, actOff, flags, curIdx, markIdx, cur int
 	nc, nm := flags>>5&0x1F, flags&0x1F
 	curBefore, markBefore := flags&0x0800 != 0, flags&0x0400 != 0
 	after := 0
-	if curIdx != mxNone && nc > 0 && !atEnd && cur < b.Len() && b.Len()+nc <= morxMaxGlyphs {
+	if curIdx != mxNone && nc > 0 && !atEnd && cur < b.Len() && b.Len()+nc <= b.morxMax {
 		at := cur
 		if !curBefore {
 			at = cur + 1
@@ -617,7 +623,7 @@ func (b *Buffer) morxInsert(body []byte, actOff, flags, curIdx, markIdx, cur int
 			}
 		}
 	}
-	if markIdx != mxNone && nm > 0 && *mark >= 0 && *mark < b.Len() && b.Len()+nm <= morxMaxGlyphs {
+	if markIdx != mxNone && nm > 0 && *mark >= 0 && *mark < b.Len() && b.Len()+nm <= b.morxMax {
 		at := *mark
 		if !markBefore {
 			at = *mark + 1

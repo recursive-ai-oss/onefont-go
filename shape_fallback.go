@@ -3,6 +3,8 @@ package onefont
 import (
 	"fmt"
 	"iter"
+
+	"recursiveai.org/go/onefont/internal/otlayout"
 )
 
 // ShapedRun is a stretch of a text shaped with one font of a
@@ -74,6 +76,7 @@ func (c *FallbackChain) ShapeRuns(s *Shaper, text string, opts ...ShapeOption) i
 		cs := &s.chain
 		cs.fonts, cs.emoji, cs.color = c.fonts, c.emoji, c.color
 		run := &s.run
+		s.pool = otlayout.Pool{}
 		s.pieces = cs.AppendRuns(s.pieces[:0], text)
 		for k := range s.pieces {
 			fr := s.pieces[k]
@@ -86,6 +89,7 @@ func (c *FallbackChain) ShapeRuns(s *Shaper, text string, opts ...ShapeOption) i
 			s.params.features = s.params.features[:nfeat]
 			s.params.dir, s.params.carried = base, carried
 			s.params.rangeBase = fr.Start
+			s.buf.Pool = &s.pool
 			if err := s.shapeWithParams(run, text[fr.Start:fr.End], font); err != nil {
 				yield(ShapedRun{Start: fr.Start, End: fr.End, Font: fr.Font}, err)
 				return
@@ -177,6 +181,7 @@ func (s *Shaper) shapeText(text string, chain *FallbackChain, opts []ShapeOption
 	cs := &s.chain
 	cs.fonts, cs.emoji, cs.color = chain.fonts, chain.emoji, chain.color
 	run := &s.run
+	s.pool = otlayout.Pool{}
 	pieces := s.pieces
 	defer func() { s.pieces = pieces[:0] }()
 	for _, para := range s.bidi.Paragraphs() {
@@ -198,6 +203,7 @@ func (s *Shaper) shapeText(text string, chain *FallbackChain, opts []ShapeOption
 				}
 				s.params.dir, s.params.carried = DirectionLTR, carried
 				s.params.rangeBase = fr.Start
+				s.buf.Pool = &s.pool
 				if br.RTL() {
 					s.params.dir = DirectionRTL
 				}

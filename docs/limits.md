@@ -23,6 +23,7 @@ What a font can ask for by pointing at the same bytes many times is bounded:
 | `morx` transitions and glyphs moved, per run | 1024 per glyph plus 65,536 | the remaining machines do not run |
 | Lookups in one plan | 8192 | the rest are not applied |
 | Feature variation records and conditions read | 65,536 | no substitution of features |
+| Work and growth of all runs of one `ShapeText` or `ShapeRuns` call | those of one run of all its glyphs | as for one run: lookups stop being applied; `ErrLimit` for growth |
 | Variation regions read by one `Colors.Walk` | 67 million | `ErrLimit` |
 | Bytes of different name strings decoded in one walk of the table | 8 times the table plus 64 KiB | further records are left out | Library code opens no files, uses no
 network and runs no programs.

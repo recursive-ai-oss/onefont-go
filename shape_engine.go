@@ -56,6 +56,8 @@ type Shaper struct {
 	run    Run           // the run those iterators yield, reused between pieces
 	pieces []FontRun     // their pieces
 
+	pool otlayout.Pool // budgets of one call that shapes many runs
+
 	shapers [numShaperKinds]shaping.Shaper
 	plans   []*planEntry
 	tick    uint64
@@ -116,6 +118,7 @@ func (s *Shaper) Shape(dst *Run, text string, font Font, opts ...ShapeOption) er
 	for _, o := range opts {
 		o(&s.params)
 	}
+	s.buf.Pool = nil // one run has its own budgets
 	return s.shapeWithParams(dst, text, font)
 }
 
@@ -189,6 +192,9 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 
 	// Steps 3 to 5: substitution, advances, positioning.
 	// A face with morx has no GSUB in its plan, so only one of the two runs.
+	if b.Pool != nil {
+		b.Pool.AddRun(b.Len())
+	}
 	e.plan.ApplyGSUB(b)
 	morx := s.face.morxTable()
 	if morx != nil {

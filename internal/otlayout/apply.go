@@ -10,6 +10,7 @@ const (
 	maxExtra     = 1 << 20 // ...but by no more than this many glyphs
 
 	maxGlyphBudget = 2048
+	shortRun       = 8 // glyphs of a run that lookups are tried against all at once
 )
 
 // growthLimit is the longest a buffer of n glyphs may become. Substitutions
@@ -64,8 +65,10 @@ func (p *Plan) ApplyGSUB(b *Buffer) {
 		return
 	}
 	n := b.Len()
+	gb := glyphBudget(tp.table.LookupCount())
+	ops := b.grant(poolGSUB, n, gb, 8*gb+1<<16, workBudget(n, tp.table.LookupCount()))
 	c := ctx{b: b, gdef: p.gdef, table: tp.table, gsub: true,
-		ops: workBudget(n, tp.table.LookupCount()), maxLen: growthLimit(n)}
+		ops: ops, maxLen: b.lengthLimit(n, growthLimit(n), minGrowth)}
 	for s := range tp.stages {
 		st := &tp.stages[s]
 		for li := range st.lookups {
@@ -79,6 +82,8 @@ func (p *Plan) ApplyGSUB(b *Buffer) {
 		}
 	}
 	b.haveOut = false
+	b.spend(poolGSUB, ops, c.ops)
+	b.grew(n)
 }
 
 // ApplyGPOS runs the plan's positioning lookups and then resolves mark and
@@ -91,8 +96,10 @@ func (p *Plan) ApplyGPOS(b *Buffer) {
 	tp := p.tables[GPOS]
 	if tp != nil {
 		n := b.Len()
+		gb := glyphBudget(tp.table.LookupCount())
+		ops := b.grant(poolGPOS, n, gb, 8*gb+1<<16, workBudget(n, tp.table.LookupCount()))
 		c := ctx{b: b, gdef: p.gdef, table: tp.table, coords: p.coords, points: p.points,
-			ops: workBudget(n, tp.table.LookupCount()), maxLen: growthLimit(n)}
+			ops: ops, maxLen: growthLimit(n)}
 		for _, v := range p.coords {
 			c.varOn = c.varOn || v != 0
 		}
@@ -111,6 +118,7 @@ func (p *Plan) ApplyGPOS(b *Buffer) {
 				st.pause(b)
 			}
 		}
+		b.spend(poolGPOS, ops, c.ops)
 	}
 	if p.zeroMarks == ZeroMarksLate {
 		b.ZeroMarkAdvances()
@@ -119,6 +127,14 @@ func (p *Plan) ApplyGPOS(b *Buffer) {
 }
 
 func (c *ctx) run(pl *planLookup) {
+	// A short run most often holds nothing a lookup can start at. Finding that
+	// out here, charged as the pass over the run would be, spares reading the
+	// lookup: a text cut into many short runs asks for every lookup of the
+	// plan once per run.
+	if n := c.b.Len(); n <= shortRun && !pl.dig.maybeAny(c.b.ID) {
+		c.ops -= n
+		return
+	}
 	l, ok := c.table.lookup(pl.index)
 	if !ok {
 		return
@@ -675,4 +691,13 @@ func (c *ctx) replaceGlyph(gid uint32, extra, classIfNone uint32) {
 	g, i := b.lastOut()
 	g.ID[i] = gid
 	c.setSubstProps(g, i, gid, extra, classIfNone)
+}
+
+func (d *digest) maybeAny(ids []uint32) bool {
+	for _, g := range ids {
+		if d.maybe(g) {
+			return true
+		}
+	}
+	return false
 }
