@@ -73,55 +73,77 @@ func (p *Path) Transform(m Affine) {
 // control, which fits every point including off-curve control points. A
 // path with no points gives two zero boxes.
 func (p *Path) Bounds() (tight, control Rect) {
-	var tb, cb boxAcc
-	var cur, start Point
+	var b boundsSink
 	for _, s := range p.Segments {
 		switch s.Kind {
 		case PathMove:
-			cur, start = s.Pts[0], s.Pts[0]
-			tb.add(cur.X, cur.Y)
-			cb.add(cur.X, cur.Y)
+			b.MoveTo(s.Pts[0].X, s.Pts[0].Y)
 		case PathLine:
-			cur = s.Pts[0]
-			tb.add(cur.X, cur.Y)
-			cb.add(cur.X, cur.Y)
+			b.LineTo(s.Pts[0].X, s.Pts[0].Y)
 		case PathQuad:
-			c, e := s.Pts[0], s.Pts[1]
-			cb.add(c.X, c.Y)
-			cb.add(e.X, e.Y)
-			tb.add(e.X, e.Y)
-			if t, ok := quadExtremum(cur.X, c.X, e.X); ok {
-				x, y := quadAt(cur, c, e, t)
-				tb.add(x, y)
-			}
-			if t, ok := quadExtremum(cur.Y, c.Y, e.Y); ok {
-				x, y := quadAt(cur, c, e, t)
-				tb.add(x, y)
-			}
-			cur = e
+			b.QuadTo(s.Pts[0].X, s.Pts[0].Y, s.Pts[1].X, s.Pts[1].Y)
 		case PathCubic:
-			c1, c2, e := s.Pts[0], s.Pts[1], s.Pts[2]
-			cb.add(c1.X, c1.Y)
-			cb.add(c2.X, c2.Y)
-			cb.add(e.X, e.Y)
-			tb.add(e.X, e.Y)
-			ts, nt := cubicExtrema(cur.X, c1.X, c2.X, e.X)
-			for _, t := range ts[:nt] {
-				x, y := cubicAt(cur, c1, c2, e, t)
-				tb.add(x, y)
-			}
-			ts, nt = cubicExtrema(cur.Y, c1.Y, c2.Y, e.Y)
-			for _, t := range ts[:nt] {
-				x, y := cubicAt(cur, c1, c2, e, t)
-				tb.add(x, y)
-			}
-			cur = e
+			b.CubicTo(s.Pts[0].X, s.Pts[0].Y, s.Pts[1].X, s.Pts[1].Y, s.Pts[2].X, s.Pts[2].Y)
 		case PathClose:
-			cur = start
+			b.Close()
 		}
 	}
-	return tb.rect(), cb.rect()
+	return b.tb.rect(), b.cb.rect()
 }
+
+// boundsSink measures an outline as it is drawn, keeping none of it.
+type boundsSink struct {
+	tb, cb     boxAcc
+	cur, start Point
+}
+
+func (b *boundsSink) MoveTo(x, y float32) {
+	b.start = Point{x, y}
+	b.LineTo(x, y)
+}
+
+func (b *boundsSink) LineTo(x, y float32) {
+	b.cur = Point{x, y}
+	b.tb.add(x, y)
+	b.cb.add(x, y)
+}
+
+func (b *boundsSink) QuadTo(cx, cy, x, y float32) {
+	cur, c, e := b.cur, Point{cx, cy}, Point{x, y}
+	b.cb.add(c.X, c.Y)
+	b.cb.add(e.X, e.Y)
+	b.tb.add(e.X, e.Y)
+	if t, ok := quadExtremum(cur.X, c.X, e.X); ok {
+		x, y := quadAt(cur, c, e, t)
+		b.tb.add(x, y)
+	}
+	if t, ok := quadExtremum(cur.Y, c.Y, e.Y); ok {
+		x, y := quadAt(cur, c, e, t)
+		b.tb.add(x, y)
+	}
+	b.cur = e
+}
+
+func (b *boundsSink) CubicTo(c1x, c1y, c2x, c2y, x, y float32) {
+	cur, c1, c2, e := b.cur, Point{c1x, c1y}, Point{c2x, c2y}, Point{x, y}
+	b.cb.add(c1.X, c1.Y)
+	b.cb.add(c2.X, c2.Y)
+	b.cb.add(e.X, e.Y)
+	b.tb.add(e.X, e.Y)
+	ts, nt := cubicExtrema(cur.X, c1.X, c2.X, e.X)
+	for _, t := range ts[:nt] {
+		x, y := cubicAt(cur, c1, c2, e, t)
+		b.tb.add(x, y)
+	}
+	ts, nt = cubicExtrema(cur.Y, c1.Y, c2.Y, e.Y)
+	for _, t := range ts[:nt] {
+		x, y := cubicAt(cur, c1, c2, e, t)
+		b.tb.add(x, y)
+	}
+	b.cur = e
+}
+
+func (b *boundsSink) Close() { b.cur = b.start }
 
 type boxAcc struct {
 	r  Rect
@@ -198,20 +220,18 @@ func cubicAt(p0, p1, p2, p3 Point, t float64) (float32, float32) {
 // [Path.Bounds]) in font units. A glyph without an outline has two zero
 // boxes. Errors are those of [Face.Outline].
 func (f *Face) GlyphBounds(g GlyphID) (tight, control Rect, err error) {
-	var p Path
-	if err = f.Outline(g, &p); err != nil {
+	var b boundsSink
+	if err = f.Outline(g, &b); err != nil {
 		return Rect{}, Rect{}, err
 	}
-	tight, control = p.Bounds()
-	return tight, control, nil
+	return b.tb.rect(), b.cb.rect(), nil
 }
 
 // GlyphBounds is [Face.GlyphBounds] at the instance.
 func (in *Instance) GlyphBounds(g GlyphID) (tight, control Rect, err error) {
-	var p Path
-	if err = in.Outline(g, &p); err != nil {
+	var b boundsSink
+	if err = in.Outline(g, &b); err != nil {
 		return Rect{}, Rect{}, err
 	}
-	tight, control = p.Bounds()
-	return tight, control, nil
+	return b.tb.rect(), b.cb.rect(), nil
 }

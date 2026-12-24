@@ -537,3 +537,67 @@ func TestLongLigatureSetLeavesThePlainPath(t *testing.T) {
 		}
 	}
 }
+
+func TestGlyphBoundsKeepNoOutline(t *testing.T) {
+	f, err := Parse(sharedGlyphFont(60000, 100, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mb := allocatedMB(func() {
+		for i := range 100 {
+			if _, _, err := f.GlyphBounds(GlyphID(2*i + 1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}); mb > 30 {
+		t.Errorf("%d MB to measure 100 glyphs of 60,000 points", mb)
+	}
+}
+
+// cidFont is a CFF table with fds Font DICTs that all name a Private DICT of
+// size bytes, at the same place or each one byte pair further on.
+func cidFont(fds, size, shift int) []byte {
+	dict := func(v int) []byte { return binary.BigEndian.AppendUint32([]byte{29}, uint32(v)) }
+	index := func(items ...[]byte) []byte {
+		offs, data := words(len(items)), []byte{}
+		offs = append(offs, 4)
+		offs = binary.BigEndian.AppendUint32(offs, 1)
+		for _, it := range items {
+			data = append(data, it...)
+			offs = binary.BigEndian.AppendUint32(offs, uint32(len(data)+1))
+		}
+		return append(offs, data...)
+	}
+	chars := index([]byte{14})
+	build := func(csOff, fdOff, selOff int) []byte {
+		top := bytesOf(dict(391), dict(392), dict(0), []byte{12, 30},
+			dict(csOff), []byte{17}, dict(fdOff), []byte{12, 36}, dict(selOff), []byte{12, 37})
+		return bytesOf([]byte{1, 0, 4, 1}, index([]byte("a")), index(top), words(0), words(0))
+	}
+	csOff := len(build(0, 0, 0))
+	fdOff := csOff + len(chars)
+	var list [][]byte
+	for range fds {
+		list = append(list, make([]byte, 11))
+	}
+	privOff := fdOff + len(index(list...))
+	for i := range list {
+		list[i] = bytesOf(dict(size), dict(privOff+i*shift), []byte{18})
+	}
+	// Each pair of bytes is the number zero and an operator.
+	priv := bytes.Repeat([]byte{139, 10}, (size+fds*shift)/2)
+	return bytesOf(build(csOff, fdOff, privOff+len(priv)), chars, index(list...), priv, []byte{0, 0})
+}
+
+func TestSharedPrivateDictsReadWithinBounds(t *testing.T) {
+	// One DICT named 256 times is read once.
+	c, err := parseCFF(cidFont(256, 200000, 0))
+	if err != nil || len(c.privs) != 256 {
+		t.Fatal(err)
+	}
+	// 256 DICTs that overlap but for two bytes are more than the table can
+	// honestly hold.
+	if _, err := parseCFF(cidFont(256, 200000, 2)); !errors.Is(err, ErrInvalidFont) {
+		t.Errorf("overlapping Private DICTs: %v", err)
+	}
+}
