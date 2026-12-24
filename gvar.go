@@ -210,6 +210,7 @@ func tupleScalar(coords []int16, peak, start, end []byte, axisCount int, interme
 // point numbers"). A composite passes nil ends.
 func (g *gvarTable) glyphDeltas(s *outlineScratch, gid, nPts int, coords []int16, ends []int, base int) error {
 	s.dx, s.dy = growZero(s.dx, nPts), growZero(s.dy, nPts)
+	s.read += nPts
 	data, err := g.glyphData(gid)
 	if err != nil || len(data) == 0 {
 		return err
@@ -228,6 +229,7 @@ func (g *gvarTable) glyphDeltas(s *outlineScratch, gid, nPts int, coords []int16
 	sharedAll := false
 	if flags&gvarSharedPoints != 0 {
 		s.ptsShared, sharedAll, pos, err = readPoints(ser, pos, nPts, s.ptsShared)
+		s.read += len(s.ptsShared)
 		if err != nil {
 			return err
 		}
@@ -267,6 +269,7 @@ func (g *gvarTable) glyphDeltas(s *outlineScratch, gid, nPts int, coords []int16
 		}
 		tdata := ser[pos : pos+size]
 		pos += size
+		s.read += ac // a tuple that does not apply still costs its header
 		sc := tupleScalar(coords, peak, start, end, ac, inter)
 		if sc == 0 {
 			continue
@@ -423,10 +426,10 @@ func (f *Face) gvarAdvanceDelta(gid int, in *Instance) (delta float64, work int)
 	}
 	s := f.getScratch()
 	defer f.putScratch(s)
-	s.work = 0
+	s.work, s.read = 0, 0
 	data, err := f.glyphData(gid)
 	if err != nil {
-		return 0, s.work
+		return 0, s.work + s.read
 	}
 	n := 0
 	if len(data) >= 10 {
@@ -435,14 +438,14 @@ func (f *Face) gvarAdvanceDelta(gid int, in *Instance) (delta float64, work int)
 			n = u16(data, 10+2*(nc-1)) + 1
 		case nc == -1:
 			if n, err = countComponents(data); err != nil {
-				return 0, s.work
+				return 0, s.work + s.read
 			}
 		}
 	}
 	if err := in.vt.gvar.glyphDeltas(s, gid, n+4, in.coords, nil, 0); err != nil {
-		return 0, s.work
+		return 0, s.work + s.read
 	}
-	return float64(s.dx[n+1]) - float64(s.dx[n]), s.work
+	return float64(s.dx[n+1]) - float64(s.dx[n]), s.work + s.read
 }
 
 // countComponents counts a composite glyph's component records.

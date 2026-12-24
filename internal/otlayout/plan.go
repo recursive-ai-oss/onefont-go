@@ -58,7 +58,8 @@ type ContourPointFunc func(gid uint32, n int) (x, y int32, ok bool)
 // between stages, and compiles them into a Plan for one font, script and
 // language.
 type PlanBuilder struct {
-	index map[Tag]int // feature positions, once the list is long
+	indices int         // lookup indices the plan may still read
+	index   map[Tag]int // feature positions, once the list is long
 
 	gsub, gpos *Table
 	gdef       *GDEF
@@ -195,6 +196,7 @@ func (pb *PlanBuilder) Build(user []Feature) *Plan {
 // unless the plan already enables it globally, and the caller sets its bits
 // on the glyphs of each range through Plan.FeatureMask.
 func (pb *PlanBuilder) BuildRanged(user, ranged []Feature) *Plan {
+	pb.indices = maxPlanIndices
 	for _, f := range ranged {
 		if i := pb.find(f.Tag); i >= 0 {
 			pb.feats[i].maxValue = max(pb.feats[i].maxValue, f.Value)
@@ -265,11 +267,12 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 	// list: where each lookup sits is kept, so an index costs one step.
 	type place struct{ stage, i int }
 	seen := make(map[place]int) // {stage, lookup index} to position
-	planned := 0
+	planned, subtables := 0, 0
 	budget := digestBudget{work: planDigestWork, subs: planSubDigests}
 	add := func(stage, fi int, mask uint32, auto [2]bool) {
 		feat := t.substituteFeature(subst, fi)
-		n := u16(feat, 2)
+		n := min(u16(feat, 2), pb.indices)
+		pb.indices -= n
 		for i := range n {
 			li := u16(feat, 4+2*i)
 			if li >= t.LookupCount() {
@@ -284,6 +287,12 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 			}
 			if planned >= maxPlanLookups {
 				continue
+			}
+			if l, ok := t.lookup(li); ok {
+				if subtables+l.nsub > maxPlanSubtables {
+					continue
+				}
+				subtables += l.nsub
 			}
 			planned++
 			seen[place{stage, li}] = len(s.lookups)
@@ -315,9 +324,11 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 // is a large one; the format allows 65535 of 65535 subtables each, all at the
 // same bytes.
 const (
-	maxPlanLookups = 8192
-	planDigestWork = 1 << 22 // glyphs and subtables read to build digests
-	planSubDigests = 1 << 14 // per-subtable digests kept
+	maxPlanLookups   = 8192
+	maxPlanIndices   = 1 << 18 // lookup indices read from features, both tables
+	maxPlanSubtables = 1 << 18 // subtables listed by one table's planned lookups
+	planDigestWork   = 1 << 22 // glyphs and subtables read to build digests
+	planSubDigests   = 1 << 14 // per-subtable digests kept
 )
 
 type planLookup struct {

@@ -26,7 +26,10 @@ func setPos(b *otlayout.Buffer, i int, p uint8) {
 	b.Props[i] = withInfo(b.Props[i], catOf(b.Props[i]), p)
 }
 
-const maxPosCache = 1024
+const (
+	maxPosCache = 1024
+	maxSyllable = 256 // glyphs of a syllable that is reordered
+)
 
 // consonantPos says where the face puts a consonant relative to the base:
 // below it or after it when the face has a below-base or post-base form
@@ -250,6 +253,10 @@ func (s *Shaper) initialSyllable(b *otlayout.Buffer, start, end int) {
 // sortSyllable orders the glyphs of [start,end) by reordering class,
 // keeping the order within a class.
 func (s *Shaper) sortSyllable(b *otlayout.Buffer, start, end int) bool {
+	// A written syllable has a few dozen glyphs at most.
+	if end-start > maxSyllable {
+		return false
+	}
 	n := end - start
 	var count [numPos + 1]int32
 	sorted := true

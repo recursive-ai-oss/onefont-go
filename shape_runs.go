@@ -1,6 +1,10 @@
 package onefont
 
-import "iter"
+import (
+	"iter"
+
+	"recursiveai.org/go/onefont/internal/otlayout"
+)
 
 // TextRun is a stretch of a text, text[Start:End] in bytes, shaped in one
 // direction. A layout engine cuts a paragraph into runs of one direction
@@ -53,7 +57,9 @@ func (s *Shaper) ShapeRuns(text string, font Font, runs []TextRun, opts ...Shape
 		fixed := s.params.script != ""
 		carried, optDir := s.params.carried, s.params.dir
 		var run Run
+		s.pool = otlayout.Pool{}
 		for _, tr := range runs {
+			s.buf.Pool = &s.pool
 			start := min(max(tr.Start, 0), len(text))
 			end := min(max(tr.End, start), len(text))
 			s.params.dir, s.params.carried = optDir, carried

@@ -77,8 +77,9 @@ func TestGlyphProgramsRunOncePerGlyph(t *testing.T) {
 	if got := run.AdvanceX[199]; got != base+16 {
 		t.Fatalf("advance %d, want %d", got, base+16)
 	}
-	// 8 tuples of 2004 points, for one glyph.
-	if got := in.cache.Load().spent.Load(); got != 8*2004 {
+	// The deltas of 2004 points cleared, then 8 tuples over them with one axis
+	// each, for one glyph.
+	if got := in.cache.Load().spent.Load(); got != 2004+8*(2004+1) {
 		t.Errorf("spent %d, want the cost of one glyph", got)
 	}
 	// Past the budget a glyph keeps the advance of the default design.
@@ -103,6 +104,127 @@ func TestMarkBoxesRunOncePerGlyph(t *testing.T) {
 	}
 	if got := f.boxes.Load().spent.Load(); got == 0 || got > 40 {
 		t.Errorf("spent %d operators, want those of two glyphs", got)
+	}
+}
+
+// sharedGlyphFont maps used characters from U+4E00 to as many glyphs, all of
+// which point at one glyph of the given points and at one block of variation
+// data, with a tuple that applies at peak 1 and not at peak -1.
+func sharedGlyphFont(points, used int, peak float64) []byte {
+	pts := make([]ft.GlyphPoint, points)
+	for i := range pts {
+		pts[i] = ft.GlyphPoint{On: true}
+	}
+	g := ft.SimpleGlyph([]int{points - 1}, pts, nil)
+	for len(g)%4 != 0 {
+		g = append(g, 0)
+	}
+	dz := make([]int, points+4)
+	one := ft.Gvar(1, nil, []ft.GvarGlyph{{Tuples: []ft.Tuple{{Peak: []float64{peak}, DX: dz, DY: dz}}}})
+	be := binary.BigEndian
+	data := one[be.Uint32(one[16:]):]
+	// Offsets that alternate between the two ends make every odd glyph the
+	// whole block.
+	n := 2 * used
+	start := uint32(20 + 4*(n+1))
+	gvar := be.AppendUint32(words(1, 0, 1, 0), start)
+	gvar = be.AppendUint32(append(gvar, words(n, 1)...), start)
+	var loca []byte
+	for i := range n + 1 {
+		var a, b int
+		if i >= 2 && i%2 == 0 {
+			a, b = len(data), len(g)
+		}
+		gvar = be.AppendUint32(gvar, uint32(a))
+		loca = be.AppendUint32(loca, uint32(b))
+	}
+	cmap := words(12, 0)
+	for _, v := range []int{16 + 12*used, 0, used} {
+		cmap = be.AppendUint32(cmap, uint32(v))
+	}
+	for i := range used {
+		for _, v := range []int{0x4E00 + i, 0x4E00 + i, 2*i + 1} {
+			cmap = be.AppendUint32(cmap, uint32(v))
+		}
+	}
+	return ft.With(ft.Custom(make([][]byte, n), ft.CmapSub{Plat: 3, Enc: 10, Data: cmap}),
+		ft.Table{Tag: "glyf", Data: g}, ft.Table{Tag: "loca", Data: loca},
+		ft.Table{Tag: "fvar", Data: ft.Fvar([]ft.AxisDef{{Tag: "wght", Min: 100, Def: 400, Max: 900, NameID: 256}})},
+		ft.Table{Tag: "gvar", Data: append(gvar, data...)})
+}
+
+func TestGlyphsSharingOneBlockShareOneBudget(t *testing.T) {
+	const points, used = 60000, 700
+	in := bold(t, sharedGlyphFont(points, used, 1))
+	text := make([]rune, used)
+	for i := range text {
+		text[i] = rune(0x4E00 + i)
+	}
+	run, err := Shape(string(text), in)
+	if err != nil || len(run.Glyphs) != used {
+		t.Fatal(len(run.Glyphs), err)
+	}
+	// Glyph by glyph the work is small; all of them stop at the budget, which
+	// the last one may pass.
+	if got := in.cache.Load().spent.Load(); got < maxGlyphWork || got > maxGlyphWork+4*points {
+		t.Errorf("spent %d, want the budget of %d", got, maxGlyphWork)
+	}
+}
+
+func TestTuplesThatDoNotApplyAreCounted(t *testing.T) {
+	// No delta is ever added, yet each glyph reads all its points.
+	const points, used = 60000, 20
+	in := bold(t, sharedGlyphFont(points, used, -1))
+	s := NewShaper()
+	s.face, s.inst = in.face, in
+	for i := range used {
+		s.glyphBox(uint32(2*i + 1))
+	}
+	if got := in.cache.Load().spent.Load(); got < points*used {
+		t.Errorf("spent %d for %d glyphs of %d points", got, used, points)
+	}
+}
+
+func TestFailedGlyphProgramsRunOnce(t *testing.T) {
+	// Advances: the second tuple of the glyph lies outside its data, after the
+	// first one has been applied.
+	data := gvarFont(2000, 2)
+	i := bytes.Index(data, []byte{0, 2, 0, 16})
+	if i < 0 {
+		t.Fatal("no tuple headers")
+	}
+	binary.BigEndian.PutUint16(data[i+10:], 0xFFFF)
+	in := bold(t, data)
+	if _, err := Shape("A", in); err != nil {
+		t.Fatal(err)
+	}
+	once := in.cache.Load().spent.Load()
+	run, err := Shape(strings.Repeat("A", 300), in)
+	if err != nil || run.AdvanceX[299] != in.face.Advance(1) {
+		t.Fatal("advance", run.AdvanceX[299], err)
+	}
+	if got := in.cache.Load().spent.Load(); once == 0 || got != once {
+		t.Errorf("spent %d, then %d for 300 more of the glyph", once, got)
+	}
+
+	// Mark placement: a subroutine that calls itself until the nesting limit.
+	bad := ft.CharString(-107, ft.OpCallsubr)
+	f, err := Parse(ft.CustomCFF([][]byte{bad, bad, bad, bad}, nil, [][]byte{bad}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.GlyphPath(1); err == nil {
+		t.Fatal("the charstring should fail")
+	}
+	if _, err := Shape("A\u0301", f); err != nil {
+		t.Fatal(err)
+	}
+	once = f.boxes.Load().spent.Load()
+	if _, err := Shape("A"+strings.Repeat("\u0301", 500), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.boxes.Load().spent.Load(); once == 0 || got != once {
+		t.Errorf("spent %d, then %d for 500 more of the mark", once, got)
 	}
 }
 
@@ -412,6 +534,143 @@ func TestLongLigatureSetLeavesThePlainPath(t *testing.T) {
 		}
 		if got := s.fastHits == 1; got != tc.fast {
 			t.Errorf("%d entries: plain path %v, want %v", tc.entries, got, tc.fast)
+		}
+	}
+}
+
+func TestGlyphBoundsKeepNoOutline(t *testing.T) {
+	// Keeping the outlines allocates near 800 MB. The bound leaves room for
+	// the race detector, which drops pooled buffers.
+	f, err := Parse(sharedGlyphFont(60000, 100, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mb := allocatedMB(func() {
+		for i := range 100 {
+			if _, _, err := f.GlyphBounds(GlyphID(2*i + 1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}); mb > 200 {
+		t.Errorf("%d MB to measure 100 glyphs of 60,000 points", mb)
+	}
+}
+
+// cidFont is a CFF table with fds Font DICTs that all name a Private DICT of
+// size bytes, at the same place or each one byte pair further on.
+func cidFont(fds, size, shift int) []byte {
+	dict := func(v int) []byte { return binary.BigEndian.AppendUint32([]byte{29}, uint32(v)) }
+	index := func(items ...[]byte) []byte {
+		offs, data := words(len(items)), []byte{}
+		offs = append(offs, 4)
+		offs = binary.BigEndian.AppendUint32(offs, 1)
+		for _, it := range items {
+			data = append(data, it...)
+			offs = binary.BigEndian.AppendUint32(offs, uint32(len(data)+1))
+		}
+		return append(offs, data...)
+	}
+	chars := index([]byte{14})
+	build := func(csOff, fdOff, selOff int) []byte {
+		top := bytesOf(dict(391), dict(392), dict(0), []byte{12, 30},
+			dict(csOff), []byte{17}, dict(fdOff), []byte{12, 36}, dict(selOff), []byte{12, 37})
+		return bytesOf([]byte{1, 0, 4, 1}, index([]byte("a")), index(top), words(0), words(0))
+	}
+	csOff := len(build(0, 0, 0))
+	fdOff := csOff + len(chars)
+	var list [][]byte
+	for range fds {
+		list = append(list, make([]byte, 11))
+	}
+	privOff := fdOff + len(index(list...))
+	for i := range list {
+		list[i] = bytesOf(dict(size), dict(privOff+i*shift), []byte{18})
+	}
+	// Each pair of bytes is the number zero and an operator.
+	priv := bytes.Repeat([]byte{139, 10}, (size+fds*shift)/2)
+	return bytesOf(build(csOff, fdOff, privOff+len(priv)), chars, index(list...), priv, []byte{0, 0})
+}
+
+func TestSharedPrivateDictsReadWithinBounds(t *testing.T) {
+	// One DICT named 256 times is read once.
+	c, err := parseCFF(cidFont(256, 200000, 0))
+	if err != nil || len(c.privs) != 256 {
+		t.Fatal(err)
+	}
+	// 256 DICTs that overlap but for two bytes are more than the table can
+	// honestly hold.
+	if _, err := parseCFF(cidFont(256, 200000, 2)); !errors.Is(err, ErrInvalidFont) {
+		t.Errorf("overlapping Private DICTs: %v", err)
+	}
+}
+
+// A syllable no writing system has is left in the order of the text.
+func TestEndlessSyllableIsNotReordered(t *testing.T) {
+	// A face with a Devanagari script gets the Indic shaper.
+	nothing := words(1, 0, 1, 8, 2, 8, 1, 900, 1, 0)
+	gsub := bytes.Replace(sharedLayoutTable(1, []int{0}, nothing), []byte("DFLT"), []byte("dev2"), 1)
+	f, err := Parse(ft.With(ft.Custom(make([][]byte, 4), ft.CmapSub{Plat: 3, Enc: 1, Data: ft.Raw.Cmap4(map[int]int{0x915: 1, 0x94D: 2, 0x93F: 3})}),
+		ft.Table{Tag: "GSUB", Data: gsub}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Devanagari vowel I is drawn before the consonant it follows.
+	for _, n := range []int{1, 150} {
+		text := strings.Repeat("\u0915\u094d", n) + "\u0915\u093f"
+		run, err := Shape(text, f, WithScript("Deva"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Glyph 3 is the vowel, 1 the consonant.
+		moved := run.Glyphs[len(run.Glyphs)-1] == 1
+		if moved != (n == 1) {
+			t.Errorf("%d half consonants: reordered %v", n, moved)
+		}
+	}
+}
+
+// A roll counts as many operators as values it moves, so a charstring of rolls
+// of the whole stack stops at the operator limit.
+func TestRollCountsTheValuesItMoves(t *testing.T) {
+	font := func(rolls int) *Face {
+		sub := []byte{}
+		for range 40 {
+			sub = append(sub, ft.CharString(0)...)
+		}
+		for range rolls {
+			sub = append(sub, ft.CharString(40, 1, []byte{12, 30})...)
+		}
+		for range 40 {
+			sub = append(sub, 12, 18) // drop
+		}
+		f, err := Parse(ft.CustomCFF([][]byte{nil, append(sub, ft.CharString(ft.OpEndchar)...)}, nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if _, err := font(1000).GlyphPath(1); err != nil {
+		t.Errorf("1,000 rolls of 40 values: %v", err)
+	}
+	// 30,000 tokens, but 400,000 values moved.
+	if _, err := font(10000).GlyphPath(1); !errors.Is(err, ErrInvalidFont) {
+		t.Errorf("10,000 rolls of 40 values: %v, want the operator limit", err)
+	}
+}
+
+func TestRollRotates(t *testing.T) {
+	for j, want := range map[int][2]float32{1: {14, 21}, -1: {12, 23}} {
+		cs := ft.CharString(10, 20, ft.OpRmoveto, 1, 2, 3, 4, 4, j, []byte{12, 30}, []byte{5}, ft.OpEndchar)
+		f, err := Parse(ft.CustomCFF([][]byte{nil, cs}, nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := f.GlyphPath(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Segments[1].Pts[0]; got.X != want[0] || got.Y != want[1] {
+			t.Errorf("roll by %d: line to %v, want %v", j, got, want)
 		}
 	}
 }

@@ -9,7 +9,14 @@ type permuter struct{ perm otlayout.Glyphs }
 // apply puts the glyphs of [s, s+len(res)) in the order res (old indices) and
 // merges the clusters over the span that changed, so clusters stay whole. It
 // reports whether anything moved.
+// maxSyllable is the longest syllable whose glyphs are reordered. A written
+// syllable has a few dozen glyphs at most.
+const maxSyllable = 256
+
 func (p *permuter) apply(b *otlayout.Buffer, s int, res []int) bool {
+	if len(res) > maxSyllable {
+		return false
+	}
 	lo, hi := -1, -1
 	for k, i := range res {
 		if i != s+k {

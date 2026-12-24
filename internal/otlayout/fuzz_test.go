@@ -44,7 +44,9 @@ func allLookupsPlan(gsub, gpos *Table, gdef *GDEF, noDigest bool) *Plan {
 	return p
 }
 
-func runFuzzCase(data []byte, noDigest bool) (ids, clusters []uint32, dx []int32, ok bool) {
+// runFuzzCase applies the case in data. spent says a table used up its work
+// budget, so that the result is cut short where the budget ran out.
+func runFuzzCase(data []byte, noDigest bool) (ids, clusters []uint32, dx []int32, spent, ok bool) {
 	if len(data) < 7 {
 		return
 	}
@@ -71,7 +73,7 @@ func runFuzzCase(data []byte, noDigest bool) (ids, clusters []uint32, dx []int32
 	if flags&0xC0 != 0 {
 		p.points = func(gid uint32, n int) (int32, int32, bool) { return int32(gid) * 7, int32(n) * 3, n < 8 }
 	}
-	b := &Buffer{}
+	b := &Buffer{Pool: &Pool{}} // the pool shows what is left of the budgets
 	if flags&1 != 0 {
 		b.Dir = RTL
 	}
@@ -85,6 +87,7 @@ func runFuzzCase(data []byte, noDigest bool) (ids, clusters []uint32, dx []int32
 		}
 	}
 	b.InitGlyphProps(gd)
+	b.Pool.AddRun(b.Len())
 	b.SetMask(p.GlobalMask())
 	p.ApplyGSUB(b)
 	b.PreparePositions()
@@ -101,11 +104,16 @@ func runFuzzCase(data []byte, noDigest bool) (ids, clusters []uint32, dx []int32
 	if limit := growthLimit(len(glyphs)); n > limit {
 		panic("buffer grew past its limit")
 	}
-	return b.ID, b.Cluster, b.Dx, true
+	for pass, floored := range b.Pool.floored {
+		spent = spent || floored && b.Pool.work[pass] <= 0
+	}
+	return b.ID, b.Cluster, b.Dx, spent, true
 }
 
 // FuzzApply applies the lookups of hostile GSUB, GPOS and GDEF bytes to a
 // glyph run: no panic, no runaway growth, and the same answer every time.
+// Without the start digest a run does more work for the same answer, so the
+// two are compared where neither ran out of budget.
 func FuzzApply(f *testing.F) {
 	kern := asm([]any{1, ref(0), 0x4, 0, 1, ref(1)}, cov1(1), be(1, 2, -50))
 	lig := ligSub(1, []int{9, 2})
@@ -136,15 +144,21 @@ func FuzzApply(f *testing.F) {
 	f.Add(fuzzInput(vgsub, vgpos, vgdef, 0x40, []byte{1, 50, 1, 50, 2}))
 	f.Add(fuzzInput(vgsub, vgpos, vgdef, 0x80, []byte{1, 50, 50, 1}))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		id1, c1, d1, ok := runFuzzCase(data, false)
+		id1, c1, d1, spent1, ok := runFuzzCase(data, false)
 		if !ok {
 			return
 		}
+		if id, c, d, _, _ := runFuzzCase(data, false); !reflect.DeepEqual(id1, id) || !reflect.DeepEqual(c1, c) || !reflect.DeepEqual(d1, d) {
+			t.Fatal("result differs between runs")
+		}
 		// Skipping glyphs through the start digest must not change the
 		// result compared with trying every glyph.
-		id2, c2, d2, _ := runFuzzCase(data, true)
+		id2, c2, d2, spent2, _ := runFuzzCase(data, true)
+		if spent1 || spent2 {
+			return
+		}
 		if !reflect.DeepEqual(id1, id2) || !reflect.DeepEqual(c1, c2) || !bytes.Equal(i32bytes(d1), i32bytes(d2)) {
-			t.Fatal("result differs between runs or with the start digest off")
+			t.Fatal("result differs with the start digest off")
 		}
 	})
 }
@@ -211,8 +225,11 @@ func TestMutatedTables(t *testing.T) {
 				data[i] ^= 1 << (next() % 8)
 			}
 		}
-		id1, c1, d1, _ := runFuzzCase(data, false)
-		id2, c2, d2, _ := runFuzzCase(data, true)
+		id1, c1, d1, spent1, _ := runFuzzCase(data, false)
+		id2, c2, d2, spent2, _ := runFuzzCase(data, true)
+		if spent1 || spent2 {
+			continue
+		}
 		if !reflect.DeepEqual(id1, id2) || !reflect.DeepEqual(c1, c2) || !bytes.Equal(i32bytes(d1), i32bytes(d2)) {
 			t.Fatalf("result differs with the start digest off for %x", data)
 		}

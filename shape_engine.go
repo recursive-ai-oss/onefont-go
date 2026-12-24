@@ -56,6 +56,8 @@ type Shaper struct {
 	run    Run           // the run those iterators yield, reused between pieces
 	pieces []FontRun     // their pieces
 
+	pool otlayout.Pool // budgets of one call that shapes many runs
+
 	shapers [numShaperKinds]shaping.Shaper
 	plans   []*planEntry
 	tick    uint64
@@ -116,6 +118,7 @@ func (s *Shaper) Shape(dst *Run, text string, font Font, opts ...ShapeOption) er
 	for _, o := range opts {
 		o(&s.params)
 	}
+	s.buf.Pool, s.buf.Wide = nil, 0 // one run has its own budgets
 	return s.shapeWithParams(dst, text, font)
 }
 
@@ -159,7 +162,8 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 	// asked for. Glyphs of one cluster keep their logical order. Lookups
 	// that look at neighbours then see them in reading order.
 	shapeDir := dir
-	if dir == otlayout.RTL && nativeLTR(script) {
+	reversed := dir == otlayout.RTL && nativeLTR(script)
+	if reversed {
 		s.reverseClusters()
 		shapeDir = otlayout.LTR
 	}
@@ -176,6 +180,7 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 		s.text.Src = append(s.text.Src, int32(i))
 	}
 	sh.Prepare(c, &s.text)
+	s.mergeReordered(reversed)
 
 	// Step 2: characters to glyphs.
 	b := &s.buf
@@ -189,6 +194,9 @@ func (s *Shaper) shapeWithParams(dst *Run, text string, font Font) error {
 
 	// Steps 3 to 5: substitution, advances, positioning.
 	// A face with morx has no GSUB in its plan, so only one of the two runs.
+	if b.Pool != nil {
+		b.Pool.AddRun(b.Len())
+	}
 	e.plan.ApplyGSUB(b)
 	morx := s.face.morxTable()
 	if morx != nil {
@@ -487,6 +495,25 @@ func (s *Shaper) buildPlan(e *planEntry, script ucd.Script, dir otlayout.Directi
 	}
 }
 
+// mergeReordered makes one cluster of the characters that preparing the text
+// moved past each other: canonical ordering can carry a mark over the mark of
+// the cluster before it, which a text turned around for shaping has next to
+// it. The clusters rise along the text, or fall when it is turned around.
+func (s *Shaper) mergeReordered(falling bool) {
+	src := s.text.Src
+	n := len(src)
+	low := ^uint32(0)
+	for k := range n {
+		i := n - 1 - k
+		if falling {
+			i = k
+		}
+		c := &s.cluster[src[i]]
+		low = min(low, *c)
+		*c = low
+	}
+}
+
 // mapGlyphs fills the buffer from the prepared text: mirrored characters for
 // right-to-left runs, variation selectors folded into their base, and the
 // properties every shaper starts from.
@@ -502,9 +529,12 @@ func (s *Shaper) mapGlyphs(rtl bool, guessClasses bool) {
 			}
 		}
 		g := s.glyph(look)
+		// A sequence the cmap knows is one glyph: the selector is used up and
+		// leaves none, not even a hidden one.
+		used := false
 		if i+1 < len(rs) && isVariationSelector(rs[i+1]) {
 			if vg, ok := s.face.GlyphIndexVariation(r, rs[i+1]); ok {
-				g = uint32(vg)
+				g, used = uint32(vg), true
 			}
 		}
 		b.Add(r, g, s.cluster[s.text.Src[i]])
@@ -533,6 +563,9 @@ func (s *Shaper) mapGlyphs(rtl bool, guessClasses bool) {
 			p |= otlayout.PropBase
 		}
 		b.Props[len(b.Props)-1] = p
+		if used {
+			i++
+		}
 	}
 }
 

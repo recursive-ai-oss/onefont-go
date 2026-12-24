@@ -52,8 +52,9 @@ func (c *ctx) deviceDelta(dev []byte) int32 {
 		return 0
 	}
 	// A delta costs as much as the font gives its row regions.
-	c.ops -= st.NumRegions(u16(dev, 0)) / 16
-	if c.ops < 0 {
+	n := st.NumRegions(u16(dev, 0))
+	c.ops -= n / 16
+	if c.ops < 0 || !c.b.sumRow(n) {
 		return 0
 	}
 	return int32(math.Floor(st.Delta(u16(dev, 0), u16(dev, 2), c.coords) + 0.5))

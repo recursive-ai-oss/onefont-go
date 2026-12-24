@@ -291,6 +291,41 @@ func parsePrivate(data []byte, size, off, countSize int) (cffPrivate, error) {
 	return p, nil
 }
 
+// A dictReader reads the Font and Private DICTs of one table. The format lets
+// them share bytes, so a small table could name one long DICT hundreds of
+// times: a Private DICT named again is not read again, and all that are read
+// come to no more than twice the table and 64 KiB, which DICTs that lie side
+// by side never reach.
+type dictReader struct {
+	data []byte
+	left int
+	seen map[[2]int]cffPrivate
+}
+
+func newDictReader(d []byte) *dictReader {
+	return &dictReader{data: d, left: 2*len(d) + 1<<16, seen: map[[2]int]cffPrivate{}}
+}
+
+func (r *dictReader) take(n int) bool {
+	r.left -= n
+	return r.left >= 0
+}
+
+func (r *dictReader) private(size, off, countSize int) (cffPrivate, error) {
+	key := [2]int{size, off}
+	if p, ok := r.seen[key]; ok {
+		return p, nil
+	}
+	if size > 0 && !r.take(size) {
+		return cffPrivate{}, invalid("CFF", "Private DICTs overlap too much")
+	}
+	p, err := parsePrivate(r.data, size, off, countSize)
+	if err == nil {
+		r.seen[key] = p
+	}
+	return p, err
+}
+
 type cffTop struct {
 	charStrings, fdArray, fdSelect int
 	vstore                         int
@@ -379,9 +414,10 @@ func parseCFF(d []byte) (*cffFont, error) {
 		if err != nil {
 			return nil, err
 		}
+		dicts := newDictReader(d)
 		for i := range fdIx.count {
 			fd, ok := fdIx.get(i)
-			if !ok {
+			if !ok || !dicts.take(len(fd)) {
 				return nil, invalid("CFF", "Font DICT outside the FDArray")
 			}
 			ft, err := readTopDict(fd)
@@ -390,7 +426,7 @@ func parseCFF(d []byte) (*cffFont, error) {
 			}
 			var p cffPrivate
 			if ft.privSize >= 0 {
-				if p, err = parsePrivate(d, ft.privSize, ft.privOff, 2); err != nil {
+				if p, err = dicts.private(ft.privSize, ft.privOff, 2); err != nil {
 					return nil, err
 				}
 			}
@@ -532,9 +568,10 @@ func parseCFF2(d []byte) (*cffFont, error) {
 	if fdIx.count > 256 {
 		return nil, invalid("CFF2", "more than 256 Font DICTs")
 	}
+	dicts := newDictReader(d)
 	for i := range fdIx.count {
 		fd, ok := fdIx.get(i)
-		if !ok {
+		if !ok || !dicts.take(len(fd)) {
 			return nil, invalid("CFF2", "Font DICT outside the FDArray")
 		}
 		ft, err := readTopDict(fd)
@@ -543,7 +580,7 @@ func parseCFF2(d []byte) (*cffFont, error) {
 		}
 		var p cffPrivate
 		if ft.privSize >= 0 {
-			if p, err = parsePrivate(d, ft.privSize, ft.privOff, 4); err != nil {
+			if p, err = dicts.private(ft.privSize, ft.privOff, 4); err != nil {
 				return nil, err
 			}
 		}

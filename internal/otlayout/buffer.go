@@ -124,10 +124,17 @@ type Buffer struct {
 	// grown the buffer past its growth limit. Reset clears it.
 	Overflow bool
 
+	// Pool, when set, is the budget of the whole call this run is part of.
+	Pool *Pool
+	// Wide counts the variation regions summed for long rows by the run, when
+	// there is no Pool to count them for the call. The caller clears it.
+	Wide int
+
 	out     Glyphs
 	haveOut bool // lookup output is being built in out; otherwise edits are in place
 	idx     int
 	nextLig uint16
+	morxMax int // length morx insertions may grow the run to
 	state   []uint8
 	prefix  []int64
 	prefixY []int64
