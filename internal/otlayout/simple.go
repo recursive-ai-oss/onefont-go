@@ -43,8 +43,10 @@ type SimpleHooks struct {
 
 const (
 	maxSimpleLookups = 16 // native lookups per table: one bit each
-	simplePageBits   = 8  // glyphs per info page
-	simpleMemoBits   = 9  // pair memo size is 1<<simpleMemoBits entries
+	// Lookup subtables the plan of a plain run may hold.
+	maxSimpleSubtables = 4096
+	simplePageBits     = 8 // glyphs per info page
+	simpleMemoBits     = 9 // pair memo size is 1<<simpleMemoBits entries
 )
 
 type glyphState uint8
@@ -110,6 +112,8 @@ func (sp *Simple) compile(p *Plan, kind TableKind) bool {
 	}
 	gpos := kind == GPOS
 	cost := 0 // most steps the engine can spend on one glyph
+	limit := glyphBudget(tp.table.LookupCount())
+	scanned := 0 // subtables read, to bound the time and memory of compiling
 	native := 0
 	for s := range tp.stages {
 		st := &tp.stages[s]
@@ -125,6 +129,10 @@ func (sp *Simple) compile(p *Plan, kind TableKind) bool {
 			l, ok := tp.table.lookup(pl.index)
 			if !ok {
 				continue
+			}
+			scanned += l.nsub
+			if cost > limit || scanned > maxSimpleSubtables || len(sp.inert) > maxSimpleSubtables {
+				return false
 			}
 			subs, typ, uniform := lookupSubtables(tp.table, &l)
 			if len(subs) == 0 {
@@ -170,7 +178,7 @@ func (sp *Simple) compile(p *Plan, kind TableKind) bool {
 	// The engine stops applying lookups when its work budget runs out, which
 	// a hostile font can arrange. A plan whose lookups cannot spend the
 	// budget on any run is shaped the same either way.
-	return cost <= 64+4*tp.table.LookupCount()
+	return cost <= limit && len(sp.inert) <= maxSimpleSubtables
 }
 
 // lookupSubtables returns the usable subtables of l (extensions unwrapped)

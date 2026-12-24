@@ -26,6 +26,8 @@ func setPos(b *otlayout.Buffer, i int, p uint8) {
 	b.Props[i] = withInfo(b.Props[i], catOf(b.Props[i]), p)
 }
 
+const maxPosCache = 1024
+
 // consonantPos says where the face puts a consonant relative to the base:
 // below it or after it when the face has a below-base or post-base form
 // for the consonant with a halant, and posBaseC otherwise. The face is
@@ -34,6 +36,11 @@ func setPos(b *otlayout.Buffer, i int, p uint8) {
 func (s *Shaper) consonantPos(g uint32) uint8 {
 	if p, ok := s.posCache[g]; ok {
 		return p
+	}
+	// A script has a few hundred consonants; only substitutions made up by a
+	// font ask about more, and each question runs the font's lookups.
+	if len(s.posCache) >= maxPosCache {
+		return posBaseC
 	}
 	if s.posCache == nil {
 		s.posCache = map[uint32]uint8{}

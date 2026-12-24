@@ -58,6 +58,8 @@ type ContourPointFunc func(gid uint32, n int) (x, y int32, ok bool)
 // between stages, and compiles them into a Plan for one font, script and
 // language.
 type PlanBuilder struct {
+	index map[Tag]int // feature positions, once the list is long
+
 	gsub, gpos *Table
 	gdef       *GDEF
 	scripts    []Tag
@@ -113,6 +115,19 @@ func NewPlanBuilder(gsub, gpos *Table, gdef *GDEF, scripts, langs []Tag) *PlanBu
 }
 
 func (pb *PlanBuilder) find(tag Tag) int {
+	// A caller's list of features can be as long as its style sheet.
+	if len(pb.feats) > 64 {
+		if pb.index == nil {
+			pb.index = make(map[Tag]int, len(pb.feats))
+		}
+		for i := len(pb.index); i < len(pb.feats); i++ {
+			pb.index[pb.feats[i].tag] = i
+		}
+		if i, ok := pb.index[tag]; ok {
+			return i
+		}
+		return -1
+	}
 	for i := range pb.feats {
 		if pb.feats[i].tag == tag {
 			return i
@@ -246,6 +261,12 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 	if !ok {
 		return tp
 	}
+	// A feature can list 65535 lookup indices, and several features the same
+	// list: where each lookup sits is kept, so an index costs one step.
+	type place struct{ stage, i int }
+	seen := make(map[place]int) // {stage, lookup index} to position
+	planned := 0
+	budget := digestBudget{work: planDigestWork, subs: planSubDigests}
 	add := func(stage, fi int, mask uint32, auto [2]bool) {
 		feat := t.substituteFeature(subst, fi)
 		n := u16(feat, 2)
@@ -255,20 +276,19 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 				continue
 			}
 			s := &tp.stages[stage]
-			dup := false
-			for j := range s.lookups {
-				if s.lookups[j].index == li {
-					s.lookups[j].mask |= mask
-					s.lookups[j].autoZWNJ = s.lookups[j].autoZWNJ && auto[0]
-					s.lookups[j].autoZWJ = s.lookups[j].autoZWJ && auto[1]
-					dup = true
-					break
-				}
+			if j, dup := seen[place{stage, li}]; dup {
+				s.lookups[j].mask |= mask
+				s.lookups[j].autoZWNJ = s.lookups[j].autoZWNJ && auto[0]
+				s.lookups[j].autoZWJ = s.lookups[j].autoZWJ && auto[1]
+				continue
 			}
-			if !dup {
-				dig, subs := lookupDigests(t, li)
-				s.lookups = append(s.lookups, planLookup{index: li, mask: mask, autoZWNJ: auto[0], autoZWJ: auto[1], dig: dig, subs: subs})
+			if planned >= maxPlanLookups {
+				continue
 			}
+			planned++
+			seen[place{stage, li}] = len(s.lookups)
+			dig, subs := lookupDigests(t, li, &budget)
+			s.lookups = append(s.lookups, planLookup{index: li, mask: mask, autoZWNJ: auto[0], autoZWJ: auto[1], dig: dig, subs: subs})
 		}
 	}
 	if fi, ok := ls.requiredFeature(); ok {
@@ -290,6 +310,15 @@ func (pb *PlanBuilder) collect(t *Table, kind TableKind) *tablePlan {
 	}
 	return tp
 }
+
+// Bounds on what one plan takes from a table. A font of a few hundred lookups
+// is a large one; the format allows 65535 of 65535 subtables each, all at the
+// same bytes.
+const (
+	maxPlanLookups = 8192
+	planDigestWork = 1 << 22 // glyphs and subtables read to build digests
+	planSubDigests = 1 << 14 // per-subtable digests kept
+)
 
 type planLookup struct {
 	index    int
