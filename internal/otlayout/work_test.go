@@ -174,3 +174,65 @@ func TestPlanSubtables(t *testing.T) {
 		t.Errorf("%d lookups planned, want %d", planned, want)
 	}
 }
+
+// One table does no more than maxTableWork in a call, however much a run of
+// that length would be granted.
+func TestTableWorkPerCall(t *testing.T) {
+	const long = 1 << 24 // glyphs of a run that asks for more than the cap
+	b := &Buffer{}
+	if got := b.grant(poolGSUB, long, 64, 0, long*64); got != maxTableWork {
+		t.Errorf("a run alone is granted %d, want %d", got, maxTableWork)
+	}
+	b.Pool = &Pool{}
+	got := b.grant(poolGSUB, long, 64, 0, long*64)
+	b.spend(poolGSUB, got, 10)
+	if next := b.grant(poolGSUB, long, 64, 0, long*64); got != maxTableWork || next != 10 {
+		t.Errorf("granted %d and then %d, want %d and then 10", got, next, maxTableWork)
+	}
+}
+
+// The lookup indices a plan reads from features are bounded: after four lists
+// of 65535, a fifth is read only for its first four entries.
+func TestPlanIndices(t *testing.T) {
+	const listed, features = 65535, 5
+	// One language system naming all the features; the first four share one
+	// list of lookup 0, and the last one names lookup 1 as its tenth entry.
+	scripts := append(w16(1), "DFLT"...)
+	scripts = append(scripts, w16(8, 4, 0, 0, 0xFFFF, features, 0, 1, 2, 3, 4)...)
+	// The last feature's short list comes first: offsets are 16 bits.
+	records := 2 + 6*features
+	last, shared := records, records+24
+	feats := w16(features)
+	for i := range features {
+		off := shared
+		if i == features-1 {
+			off = last
+		}
+		feats = append(feats, 'f', 'e', 'a', byte('0'+i))
+		feats = append(feats, w16(off)...)
+	}
+	feats = append(feats, w16(0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)...)
+	feats = append(feats, w16(0, listed)...)
+	feats = append(feats, make([]byte, 2*listed)...)
+	// Two lookups of one subtable each. They sit before the long lists.
+	list := w16(2, 6, 14, 1, 0, 1, 14, 1, 0, 1, 6, 1, 6, 1, 1, 1, 900)
+	data := w16(1, 0, 10, 10+len(scripts)+len(list), 10+len(scripts))
+	data = append(append(append(data, scripts...), list...), feats...)
+	tbl, err := ParseTable(data, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := NewPlanBuilder(tbl, nil, nil, []Tag{TagOf("DFLT")}, nil)
+	for i := range features {
+		pb.EnableFeature(TagOf("fea" + string(rune('0'+i))))
+	}
+	var planned []int
+	for _, s := range pb.Build(nil).tables[GSUB].stages {
+		for _, l := range s.lookups {
+			planned = append(planned, l.index)
+		}
+	}
+	if len(planned) != 1 || planned[0] != 0 {
+		t.Errorf("lookups planned %v, want only the first", planned)
+	}
+}
