@@ -487,26 +487,25 @@ func (b *Buffer) morxRearrange(verb, first, last int) (walked int) {
 	if m < v.nFirst+v.nLast {
 		return 0
 	}
-	var tmp [64]glyphRec
-	var run []glyphRec
-	if m <= len(tmp) {
-		run = tmp[:m]
-	} else {
-		run = make([]glyphRec, m)
+	// The range is copied aside and rebuilt, in memory kept for the next step.
+	if cap(b.moved) < 2*m {
+		b.moved = make([]glyphRec, 2*max(m, 64))
 	}
+	run := b.moved[:m]
 	for k := range m {
 		run[k] = b.rec(first + k)
 	}
 	// Pieces of the run: A = first nFirst glyphs, x = the middle, D = last nLast glyphs.
 	nf, nl := v.nFirst, v.nLast
 	a, x, d := run[:nf], run[nf:m-nl], run[m-nl:]
-	out := make([]glyphRec, 0, m)
-	rev := func(s []glyphRec) []glyphRec {
-		r := make([]glyphRec, len(s))
+	out := b.moved[m:m]
+	// The ends are at most two glyphs, so reversed copies fit in place.
+	var ends [4]glyphRec
+	rev := func(s []glyphRec, at int) []glyphRec {
 		for k := range s {
-			r[len(s)-1-k] = s[k]
+			ends[at+len(s)-1-k] = s[k]
 		}
-		return r
+		return ends[at : at+len(s)]
 	}
 	switch verb {
 	case 1: // Ax -> xA
@@ -518,27 +517,27 @@ func (b *Buffer) morxRearrange(verb, first, last int) (walked int) {
 	case 4: // ABx -> xAB
 		out = append(append(out, x...), a...)
 	case 5: // ABx -> xBA
-		out = append(append(out, x...), rev(a)...)
+		out = append(append(out, x...), rev(a, 0)...)
 	case 6: // xCD -> CDx
 		out = append(append(out, d...), x...)
 	case 7: // xCD -> DCx
-		out = append(append(out, rev(d)...), x...)
+		out = append(append(out, rev(d, 2)...), x...)
 	case 8: // AxCD -> CDxA
 		out = append(append(append(out, d...), x...), a...)
 	case 9: // AxCD -> DCxA
-		out = append(append(append(out, rev(d)...), x...), a...)
+		out = append(append(append(out, rev(d, 2)...), x...), a...)
 	case 10: // ABxD -> DxAB
 		out = append(append(append(out, d...), x...), a...)
 	case 11: // ABxD -> DxBA
-		out = append(append(append(out, d...), x...), rev(a)...)
+		out = append(append(append(out, d...), x...), rev(a, 0)...)
 	case 12: // ABxCD -> CDxAB
 		out = append(append(append(out, d...), x...), a...)
 	case 13: // ABxCD -> CDxBA
-		out = append(append(append(out, d...), x...), rev(a)...)
+		out = append(append(append(out, d...), x...), rev(a, 0)...)
 	case 14: // ABxCD -> DCxAB
-		out = append(append(append(out, rev(d)...), x...), a...)
+		out = append(append(append(out, rev(d, 2)...), x...), a...)
 	case 15: // ABxCD -> DCxBA
-		out = append(append(append(out, rev(d)...), x...), rev(a)...)
+		out = append(append(append(out, rev(d, 2)...), x...), rev(a, 0)...)
 	default:
 		return 0
 	}

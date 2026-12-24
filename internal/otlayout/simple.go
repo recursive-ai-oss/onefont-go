@@ -45,8 +45,10 @@ const (
 	maxSimpleLookups = 16 // native lookups per table: one bit each
 	// Lookup subtables the plan of a plain run may hold.
 	maxSimpleSubtables = 4096
-	simplePageBits     = 8 // glyphs per info page
-	simpleMemoBits     = 9 // pair memo size is 1<<simpleMemoBits entries
+	// Ligatures in the longest sets of the native lookups together.
+	maxSimpleEntries = 1024
+	simplePageBits   = 8 // glyphs per info page
+	simpleMemoBits   = 9 // pair memo size is 1<<simpleMemoBits entries
 )
 
 type glyphState uint8
@@ -114,6 +116,7 @@ func (sp *Simple) compile(p *Plan, kind TableKind) bool {
 	cost := 0 // most steps the engine can spend on one glyph
 	limit := glyphBudget(tp.table.LookupCount())
 	scanned := 0 // subtables read, to bound the time and memory of compiling
+	entries := 0 // ligatures one glyph can be tried against
 	native := 0
 	for s := range tp.stages {
 		st := &tp.stages[s]
@@ -161,8 +164,9 @@ func (sp *Simple) compile(p *Plan, kind TableKind) bool {
 			}
 			native++
 			if typ == 4 {
-				c, ok := ligatureCost(subs)
-				if !ok {
+				c, set, ok := ligatureCost(subs)
+				// The plain run walks a glyph's whole set and has no budget.
+				if entries += set; !ok || entries > maxSimpleEntries {
 					return false
 				}
 				cost += c
@@ -202,8 +206,7 @@ func lookupSubtables(t *Table, l *lookup) (subs [][]byte, typ int, uniform bool)
 
 // ligatureCost bounds the work the engine spends matching ligature sets at
 // one glyph: a step per component after the first.
-func ligatureCost(subs [][]byte) (int, bool) {
-	worst := 0
+func ligatureCost(subs [][]byte) (worst, longest int, ok bool) {
 	work := 1 << 16
 	for _, st := range subs {
 		if u16(st, 0) != 1 {
@@ -213,8 +216,9 @@ func ligatureCost(subs [][]byte) (int, bool) {
 		for k := 0; k < nsets; k++ {
 			set := subAt(st, 6+2*k)
 			nl := u16(set, 0)
+			longest = max(longest, nl)
 			if work -= nl + 1; work < 0 {
-				return 0, false
+				return 0, 0, false
 			}
 			c := 0
 			for j := 0; j < nl; j++ {
@@ -225,7 +229,7 @@ func ligatureCost(subs [][]byte) (int, bool) {
 			worst = max(worst, c)
 		}
 	}
-	return worst, true
+	return worst, longest, true
 }
 
 // otherGlyph stands for every glyph the face does not have.

@@ -114,6 +114,8 @@ const (
 // Buffer is the glyph run a plan works on. It is reused between runs:
 // Reset keeps the allocated slices.
 type Buffer struct {
+	moved []glyphRec // scratch of morx rearrangement
+
 	Glyphs
 	Positions
 	Dir Direction

@@ -385,3 +385,30 @@ func TestSaraAmInOneCluster(t *testing.T) {
 		t.Errorf("walked %d cluster values for %d glyphs", got, len(run.Clusters))
 	}
 }
+
+// A plain run has no budget, so a set of thousands of ligatures leaves it to
+// the engine that has one.
+func TestLongLigatureSetLeavesThePlainPath(t *testing.T) {
+	for _, tc := range []struct {
+		entries int
+		fast    bool
+	}{{8, true}, {30000, false}} {
+		set := words(tc.entries)
+		for range tc.entries {
+			set = append(set, words(0xFFFF)...)
+		}
+		sub := bytesOf(words(1, 8, 1, 14), words(1, 1, 1), set)
+		f, err := Parse(ft.With(ft.TrueType(), ft.Table{Tag: "GSUB", Data: sharedLayoutTable(1, []int{0}, bytesOf(words(4, 0, 1, 8), sub))}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := NewShaper()
+		var run Run
+		if err := s.Shape(&run, strings.Repeat("A", 100), f); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.fastHits == 1; got != tc.fast {
+			t.Errorf("%d entries: plain path %v, want %v", tc.entries, got, tc.fast)
+		}
+	}
+}
